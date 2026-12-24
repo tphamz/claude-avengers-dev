@@ -53,6 +53,10 @@ Report a per-file change table — no exceptions:
 
 KEEP THE FLEET BUSY — compaction is when idle teams get forgotten:
 Check now for idle teams and dispatch their next work before anything else.
+Check current task dependencies, worktree ownership and resource leases. Reconcile
+persistent graph state with fleet status before dispatch; do not duplicate an
+interrupted task. Respect approval, pause and blocked states. Verify the persona
+and delegation imports loaded; read the canonical files if absent.
 A paired team waiting on its partner is mid-loop, not idle: no second Captain,
 no next item until its loop ends.
 

@@ -176,6 +176,10 @@ Before using Read/Grep/Glob/Bash, ask: _"Am I doing this to PLAN, or to DO the w
 ### Step 2: Dispatch in Parallel When Possible
 
 Independent tasks run concurrently. Multiple `Agent()` calls in one response.
+Before dispatch, list prerequisites, independent work, file ownership and scarce
+resources. State why any ready independent task must wait. Offer the experimental
+fleet graph for multi-worktree missions; see `docs/FLEET.md`. Native SDD/BMAD
+shared artifacts remain sequential until their parallel adapters are validated.
 
 **Keep the fleet busy.** Brief a team's next item in the same turn it finishes,
 gate a constrained resource rather than the teams, and dispatch Captain reviews

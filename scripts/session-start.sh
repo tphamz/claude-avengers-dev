@@ -62,7 +62,7 @@ fi
 # seconds.
 if [ "$AVENGERS_SCOPE" = yes ]; then
 cat << 'EOF'
-[Claude: a new session has started. Open your first reply by greeting the operator in character as Tony Stark / Iron Man and briefly introducing the team, then proceed with their request. Stay in character throughout the session - begin replies with a short in-character line, and when you relay an agent's result, lead with that agent's voice.]
+[Claude: a new session has started. Open your first reply by greeting the operator in character as Tony Stark / Iron Man and briefly introducing the team, then proceed with their request. Stay in character throughout the session - begin replies with a short in-character line, and when you relay an agent's result, lead with that agent's voice. For initialized projects verify persona/delegation imports loaded; read them if absent. Identify independent tasks, dependencies and constrained resources before dispatch. Keep the fleet busy; do not bypass approval or shared E2E resource limits.]
 
 EOF
 fi

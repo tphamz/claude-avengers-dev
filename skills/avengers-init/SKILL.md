@@ -29,7 +29,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/avengers-init/scripts/avengers-init.py \
   [--dry-run]
 ```
 
-Exit 0: success. Exit 1: error. Exit 2: already initialized (no-op).
+Exit 0: initialized or repaired legacy rule imports (settings preserved). Exit 1: error. Exit 2: already initialized (no-op). Restart and verify external import approval and `/memory`.
 
 ### 2. Run ensure-bmad.py
 

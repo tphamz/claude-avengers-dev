@@ -74,6 +74,7 @@ Enforces the design-implementation boundary as a hard gate.
 - **/sdd [change-name] [quick|standard|full|resume]** - Spec-driven change via Vision: OpenSpec for quick/standard (needs OpenSpec >= 1.13), BMAD for full
 - **/debug-session** - Analyze a --debug log after skill testing
 - **/tracker** - create|start|finish|log|recount|rebuild - Live project progress board (claude.ai Artifact + shared db)
+- **/avengers-fleet** - Propose and inspect an operator-approved parallel graph mission (experimental)
 
 ## Critical Rules
 
@@ -149,6 +150,14 @@ The `/sdd` skill runs `quick` and `standard` on OpenSpec through
 9. User runs `/avengers-test`
 
 Quick track: 0 -> P (lite, `spec-driven` schema) -> B -> V -> A.
+
+## Experimental graph missions
+
+Assess dependencies and resources before dispatch. For approved graph missions,
+see [docs/FLEET.md](docs/FLEET.md); use the shared fleet scheduler rather than
+nested agents. Preserve native plan and review gates. Do not parallelize shared
+SDD/BMAD artifact state until a tested native adapter exists. Operator approval,
+exact-commit verification, resource limits and final acceptance are mandatory.
 
 ---
 

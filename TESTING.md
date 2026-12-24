@@ -161,3 +161,11 @@ where noted), then run `/debug-session` in the dev session.
 | 13 | With a stamped KB and a workstation, run a small feature through `avengers-assemble` | Phase 6 KB Sync runs `bmad-kb.py impact`, asks before a refresh, and offers the md commit with `<phase>` = `kb-sync` |
 
 **Finally:** `/debug-session` on each log returns **CLEAN**.
+
+## Experimental graph harness
+
+Run `python3 -m unittest discover -s tests -v` including the fleet, hybrid gate
+and import migration tests. Offline tests use real Git worktrees with mocked
+provider output. Follow the live release checklist in [docs/FLEET.md](docs/FLEET.md)
+for authenticated CLI, installation, rule loading, concurrent builds, shared E2E
+and native compatibility evidence; do not report mocked runs as live validation.

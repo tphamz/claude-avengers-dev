@@ -14,14 +14,20 @@ import argparse
 import sys
 from pathlib import Path
 
+from rule_imports import import_line, import_path, migrate
+
 
 def cmd_add_include(rules_path: Path, include_path: Path, dry_run: bool = False) -> int:
     """Add an @include directive to the rules file."""
-    include_line = f"@include {include_path}\n"
+    include_line = import_line(include_path) + "\n"
 
     if rules_path.exists():
-        content = rules_path.read_text()
-        if str(include_path) in content:
+        before = rules_path.read_text()
+        content = migrate(before)
+        if str(include_path) in [import_path(l) for l in content.splitlines()]:
+            if content != before and not dry_run:
+                rules_path.write_text(content)
+                return 0
             print(f"@include already present (no-op)", file=sys.stderr)
             return 2
         new_content = content.rstrip() + "\n" + include_line
@@ -45,13 +51,13 @@ def cmd_remove_include(rules_path: Path, include_path: Path, dry_run: bool = Fal
         return 2
 
     content = rules_path.read_text()
-    include_line = f"@include {include_path}"
+    include_line = import_line(include_path)
 
-    if include_line not in content:
+    if str(include_path) not in [import_path(l) for l in content.splitlines()]:
         print(f"@include not present (no-op)", file=sys.stderr)
         return 2
 
-    lines = [l for l in content.splitlines() if include_line not in l]
+    lines = [l for l in content.splitlines() if import_path(l) != str(include_path)]
     new_content = "\n".join(lines) + "\n"
 
     if dry_run:
@@ -70,7 +76,7 @@ def cmd_list(rules_path: Path) -> int:
         return 0
 
     lines = rules_path.read_text().splitlines()
-    includes = [l for l in lines if l.startswith("@include")]
+    includes = [l for l in lines if import_path(l) is not None]
 
     if not includes:
         print(f"{rules_path}: no @include directives")

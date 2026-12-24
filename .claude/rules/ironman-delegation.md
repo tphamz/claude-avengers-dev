@@ -50,6 +50,12 @@ constraint, and right after context compaction.
    commits are already under review. Do not dispatch a second Captain for those
    commits or brief that team's next item until the loop ends (Paired Reviewers:
    PASS reaches you, an escalation, or the fallback takes the loop back).
+9. Before dispatch, identify dependencies, separate worktrees, and required test
+   resources. Keep one shared E2E/Docker/database slot by default; do not hold
+   an agent slot while a resource is queued. Explain any serialization.
+   For approved experimental graph missions, use the fleet runner documented in
+   `docs/FLEET.md`; do not spawn nested agents or bypass its limits. Do not
+   concurrently mutate native SDD/BMAD shared workflow state.
 
 ## Exceptions
 
