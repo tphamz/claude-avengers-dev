@@ -22,9 +22,11 @@ A sandbox may allow edits while denying writes to the linked worktree's Git inde
 Run these separately from the source checkout with explicit authorization for provider usage. Each command uses a disposable repository and one real builder, checks the committed content and clean worktree, then removes the fixture. These tests do not exercise review or integration.
 
 ```bash
-python3 tools/smoke-fleet-provider.py claude
+python3 tools/smoke-fleet-provider.py claude --allow-smoke-edit
 python3 tools/smoke-fleet-provider.py codex
 ```
+
+The optional Claude flag creates a temporary wrapper for this run only. It supplies `--allowedTools 'Edit(test_smoke.py)'` without granting shell access or changing saved settings. [Claude permission rules](https://code.claude.com/docs/en/permissions) use `Edit(path)` for file creation and edits. A path-specific `Write(path)` rule does not match. For a non-default login, set `CLAUDE_CONFIG_DIR` to the intended profile directory in the launching environment. For normal missions, configure exact file permissions separately. The runner's `commit_paths` list does not grant provider permissions.
 
 ## State integrity and interruption
 
