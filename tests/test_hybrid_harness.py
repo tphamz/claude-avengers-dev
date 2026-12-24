@@ -1,4 +1,5 @@
 """Deterministic gate tests; no provider login or network required."""
+import os
 import argparse
 import contextlib
 import importlib.util
@@ -25,6 +26,9 @@ class GateTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        home = mock.patch.dict(os.environ, HOME=str(self.root))
+        home.start()
+        self.addCleanup(home.stop)
         self.repo = self.root / 'repo'
         self.repo.mkdir()
         self.git('init', '-q')
@@ -79,6 +83,13 @@ class GateTest(unittest.TestCase):
         (self.repo / 'untracked').write_text('dirty')
         with self.assertRaises(harness.GateError):
             self.run_gate('candidate')
+
+    def test_forged_stage_is_rejected(self):
+        state = self.state()
+        state["stage"] = "approved"
+        self.path.write_text(json.dumps(state))
+        with self.assertRaisesRegex(harness.GateError, "State authentication failed"):
+            self.run_gate("status")
 
     def test_stale_review_rejected(self):
         self.approve(); self.candidate(); self.review(PASS)

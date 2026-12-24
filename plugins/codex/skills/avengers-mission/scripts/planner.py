@@ -31,7 +31,7 @@ def compile_plan(plan):
 
     def chain(u, integration=False):
         allowed_fields = {"id", "objective", "worktree", "acceptance", "depends_on", "check_argv",
-                          "check_resources", "repair_on_failure", "equipment", "timeout"}
+                          "check_resources", "repair_on_failure", "equipment", "timeout", "commit_paths"}
         require(set(u) <= allowed_fields, "Unknown work package field")
         name = u["id"]
         deps = u.get("depends_on", [])
@@ -41,6 +41,8 @@ def compile_plan(plan):
                 "objective": u.get("objective"), "worktree": u.get("worktree"),
                 "acceptance": u.get("acceptance"), "depends_on": [d+"-check" for d in deps],
                 "timeout": u.get("timeout", 600)}
+        if "commit_paths" in u:
+            base["commit_paths"] = u["commit_paths"]
         if not integration:
             base.update(role="thor", equipment=u.get("equipment", []))
         else:

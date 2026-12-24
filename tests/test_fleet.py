@@ -1,4 +1,5 @@
 """Offline fleet tests: real temporary Git worktrees, fake CLI model responses."""
+import os
 import copy
 import importlib.util
 import json
@@ -22,7 +23,10 @@ FAIL = {"verdict": "FAIL", "summary": "Defect", "findings": [{"severity": "criti
 class FleetTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name); self.repo = self.root / "repo"; self.repo.mkdir()
+        self.root = Path(self.tmp.name).resolve(); self.repo = self.root / "repo"; self.repo.mkdir()
+        home = patch.dict(os.environ, HOME=str(self.root))
+        home.start()
+        self.addCleanup(home.stop)
         self.run_git(self.repo, "init", "-q"); self.run_git(self.repo, "config", "user.email", "test@example.invalid")
         self.run_git(self.repo, "config", "user.name", "Fleet Tests")
         (self.repo / "README").write_text("base\n"); self.run_git(self.repo, "add", "."); self.run_git(self.repo, "commit", "-qm", "base")
@@ -53,6 +57,102 @@ class FleetTests(unittest.TestCase):
             self.run_git(p, "add", "."); self.run_git(p, "commit", "-qm", "build"); return "built"
         if task["kind"] == "review": return PASS
         return "research"
+
+    def test_merge_conflict_aborts_only_failed_merge(self):
+        a, b, i = (self.worktree(x) for x in ("alpha", "beta", "integration"))
+        tasks = self.chain("alpha", a) + self.chain("beta", b) + self.chain(
+            "combined", i, "integrate", ["alpha-check", "beta-check"])
+        state = self.state(tasks)
+
+        def conflicting(graph, task, context, log):
+            if task["kind"] == "build":
+                (Path(task["worktree"]) / "README").write_text(task["id"] + "\n")
+                self.run_git(task["worktree"], "commit", "-am", task["id"])
+                return "built"
+            return PASS
+
+        with patch.object(fleet, "agent_call", side_effect=conflicting):
+            fleet.schedule(state, self.state_path)
+        self.assertEqual(state["stage"], "escalated")
+        self.assertEqual(self.run_git(i, "status", "--porcelain"), "")
+        self.assertEqual((Path(i) / "README").read_text(), "alpha\n")
+        self.assertFalse(Path(self.run_git(i, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")).exists())
+
+    def test_claude_warning_is_separate_from_json(self):
+        cli = self.root / "claude"
+        cli.write_text('#!/bin/sh\ncat >/dev/null\necho warning >&2\necho \'{"result":"ok"}\'\n')
+        cli.chmod(0o700)
+        state = self.state(self.chain("alpha", self.worktree("alpha")))
+        log = self.root / "task.log"
+        with patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]):
+            result = fleet.agent_call(state["graph"], state["graph"]["tasks"][0], {}, log)
+        self.assertEqual(result, "ok")
+        self.assertIn("warning", log.with_suffix(".stderr.log").read_text())
+
+    def test_recomputed_digest_and_forged_progress_rejected(self):
+        state = self.state(self.chain("alpha", self.worktree("alpha")))
+        fleet.save(self.state_path, state)
+        for field in ("argv", "stage", "tasks"):
+            edited = json.loads(self.state_path.read_text())
+            if field == "argv":
+                edited["graph"]["tasks"][-1]["argv"] = ["echo", "changed"]
+                edited["digest"] = fleet.digest({k: edited[k] for k in ("graph", "base_heads")})
+            elif field == "stage":
+                edited["stage"] = "verified"
+            else:
+                edited["tasks"]["alpha"].update(status="passed", result={"commit": "fake"})
+            self.state_path.write_text(json.dumps(edited))
+            for action in ("status", "run"):
+                cmd = [sys.executable, str(SCRIPTS / "fleet.py"), "--repo", str(self.repo),
+                       "--state", str(self.state_path), action]
+                result = subprocess.run(cmd, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("State authentication failed", result.stderr)
+
+    def test_approved_runner_commit(self):
+        path = self.worktree("alpha")
+        tasks = self.chain("alpha", path)
+        tasks[0]["commit_paths"] = ["a file.txt", "README"]
+        state = self.state(tasks, mode="codex")
+
+        def edit(graph, task, context, log):
+            if task["kind"] == "build":
+                (Path(path) / "a file.txt").write_text("new")
+                (Path(path) / "README").write_text("updated")
+                return "READY_TO_COMMIT"
+            return PASS
+
+        with patch.object(fleet, "agent_call", side_effect=edit):
+            fleet.schedule(state, self.state_path)
+        self.assertEqual(state["stage"], "verified", state["tasks"]["alpha"])
+        self.assertEqual(self.run_git(path, "diff", "--name-only", "HEAD~", "HEAD").splitlines(),
+                         ["README", "a file.txt"])
+
+    def test_runner_commit_rejects_unapproved_edits_and_missing_confirmation(self):
+        path = self.worktree("alpha")
+        task = self.chain("alpha", path)[0]
+        task["commit_paths"] = ["README"]
+        graph = {"writer_branches": {path: "avengers/alpha"}}
+        head = self.run_git(path, "rev-parse", "HEAD")
+        (Path(path) / "README").write_text("edited")
+        for response in ["denied", "READY_TO_COMMIT"]:
+            if response == "READY_TO_COMMIT":
+                (Path(path) / "extra").write_text("unexpected")
+            with self.assertRaises(fleet.GateError):
+                fleet.commit_edits(graph, task, head, response, self.root / "build.log")
+        self.assertEqual(self.run_git(path, "rev-parse", "HEAD"), head)
+        self.assertEqual(self.run_git(path, "diff", "--cached", "--name-only"), "")
+
+    def test_prepare_during_another_run(self):
+        graph = self.root / "graph.json"
+        graph.write_text(json.dumps({**self.root_graph, "tasks": self.chain("alpha", self.worktree("alpha"))}))
+        cmd = [sys.executable, str(SCRIPTS / "fleet.py"), "--repo", str(self.repo),
+               "--state", str(self.state_path)]
+        with fleet.locked(self.root / ".avengers-fleet" / "host"):
+            state = json.loads(subprocess.check_output(cmd + ["init", str(graph)]))
+            subprocess.check_output(cmd + ["approve", state["digest"]])
+            blocked = subprocess.run(cmd + ["run"], capture_output=True, text=True)
+            self.assertIn("holds the lock", blocked.stderr)
 
     def test_parallel_worktrees_and_real_integration(self):
         a,b,i = (self.worktree(x) for x in ("alpha", "beta", "integration"))
@@ -136,6 +236,20 @@ class FleetTests(unittest.TestCase):
         with self.assertRaises(fleet.GateError): fleet.schedule(state,self.state_path)
         state["stage"]="approved"; state["tasks"]["alpha"]["status"]="running"
         with self.assertRaises(fleet.GateError): fleet.schedule(state,self.state_path)
+
+    def test_interrupt_drains_without_losing_evidence(self):
+        state = self.state(self.chain("alpha", self.worktree("alpha")))
+
+        def interrupt(graph, task, context, log):
+            os.kill(os.getpid(), fleet.signal.SIGINT)
+            return self.fake_agent(graph, task, context, log)
+
+        with patch.object(fleet, "agent_call", side_effect=interrupt):
+            fleet.run_interactively(state, self.state_path)
+        saved = fleet.load_state(self.state_path)
+        self.assertEqual(saved["stage"], "paused")
+        self.assertEqual(saved["tasks"]["alpha"]["status"], "passed")
+        self.assertEqual(saved["tasks"]["alpha-review"]["attempts"], 0)
 
     def test_pause_drains_without_replaying_verified_work(self):
         p = self.worktree("alpha"); state = self.state(self.chain("alpha", p))

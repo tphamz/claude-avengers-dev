@@ -6,6 +6,8 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
+import hmac
+import stat
 import json
 import os
 from pathlib import Path
@@ -82,7 +84,42 @@ def ancestor(repo, base, head):
     return subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", base, head], timeout=30).returncode == 0
 
 
+def state_tag(path, state, *, create=False):
+    """Authenticate the full snapshot independently of the public plan digest."""
+    directory = Path.home() / ".avengers-fleet-keys"
+    key_path = directory / "state.key"
+    if create:
+        directory.mkdir(mode=0o700, exist_ok=True)
+        # Publish a complete key atomically, even for simultaneous first saves.
+        if not key_path.exists():
+            with tempfile.NamedTemporaryFile(dir=directory) as tmp:
+                tmp.write(os.urandom(32))
+                tmp.flush()
+                with contextlib.suppress(FileExistsError):
+                    os.link(tmp.name, key_path)
+    with os.fdopen(os.open(key_path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+        info = os.fstat(f.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and not info.st_mode & 0o077, "Unsafe state key permissions")
+        key = f.read(33)
+    require(len(key) == 32, "Invalid state key")
+    payload = json.dumps([str(path.resolve()), state], sort_keys=True, separators=(",", ":"))
+    return hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()
+
+
+def load_state(path):
+    state = json.loads(path.read_text())
+    require(isinstance(state, dict), "Invalid state")
+    tag = state.pop("state_tag", None)
+    require(isinstance(tag, str) and tag.isascii()
+            and hmac.compare_digest(tag, state_tag(path, state)), "State authentication failed")
+    return state
+
+
 def save(path, state):
+    state = dict(state)
+    state.pop("state_tag", None)
+    state["state_tag"] = state_tag(path, state, create=True)
     fd, name = tempfile.mkstemp(prefix=".mission-", dir=path.parent)
     try:
         with os.fdopen(fd, "w") as f:
@@ -157,7 +194,7 @@ def execute(args):
                      "review_attempts": 0, "review": None, "checks": [], "events": []}
             event(state, "initialized")
         else:
-            state = json.loads(path.read_text())
+            state = load_state(path)
             require(state["version"] == 1 and state["repo"] == str(repo), "State belongs to another repo or version")
             validate_mission(state["mission"])
             require(digest(state["mission"]) == state["mission_digest"], "Mission content changed")

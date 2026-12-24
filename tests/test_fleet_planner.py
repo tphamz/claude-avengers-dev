@@ -17,6 +17,13 @@ class PlannerTests(unittest.TestCase):
     def plan(self, units, **kw):
         return {'id': 'test', 'objective': 'Build feature', 'acceptance': ['All pass'], 'units': units, **kw}
 
+    def test_commit_paths_are_explicit_and_relative(self):
+        for paths in ([], ["../outside"], ["/absolute"], [".git/config"], ["a", "a"]):
+            with self.assertRaises(GateError):
+                compile_plan(self.plan([dict(unit("api"), commit_paths=paths)]))
+        graph = compile_plan(self.plan([dict(unit("api"), commit_paths=["src/api.py"])]))
+        self.assertEqual(graph["tasks"][0]["commit_paths"], ["src/api.py"])
+
     def test_single_unit_linear_with_mandatory_gates(self):
         graph = compile_plan(self.plan([unit('api')]))
         self.assertEqual(graph['workflow'], 'traditional')

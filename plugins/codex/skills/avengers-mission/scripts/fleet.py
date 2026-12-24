@@ -5,6 +5,7 @@ Trusted code only; CLI sandboxes and external test isolation are separate contro
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import json
@@ -17,7 +18,7 @@ import tempfile
 import time
 
 from harness import (GateError, REVIEW_SCHEMA, ancestor, clean_head, digest, event,
-                     git, locked, nonempty, require, save, validate_review)
+                     git, load_state, locked, nonempty, require, save, validate_review)
 
 ROLES = {"tony-stark", "ironman", "blackwidow", "thor", "captain", "hulk", "vision"}
 THREATS = ("street", "loki", "ultron", "thanos", "doom")
@@ -90,7 +91,7 @@ def normalize(raw):
     require(isinstance(tasks, list) and 0 < len(tasks) <= 500, "Graph must contain 1–500 tasks")
     nodes = {}
     for item in tasks:
-        require(isinstance(item, dict) and set(item) <= {"id", "kind", "role", "objective", "depends_on", "worktree", "resources", "argv", "target", "timeout", "acceptance", "equipment", "repair_on_failure"}, "Unknown task field")
+        require(isinstance(item, dict) and set(item) <= {"id", "kind", "role", "objective", "depends_on", "worktree", "resources", "argv", "target", "timeout", "acceptance", "equipment", "repair_on_failure", "commit_paths"}, "Unknown task field")
         task = dict(item)
         tid = task.get("id")
         kind = task.get("kind")
@@ -106,6 +107,13 @@ def normalize(raw):
         # A single composite lease avoids E2E vs database/Docker interference.
         if SHARED_STACK_RESOURCES.intersection(requests):
             task["resources"] = {**requests, "test-stack": max(1, requests.get("test-stack", 0))}
+        if "commit_paths" in task:
+            paths = task["commit_paths"]
+            require(kind == "build" and strings(paths) and paths and len(set(paths)) == len(paths)
+                    and all(not Path(x).is_absolute() and all(
+                        part not in ("", ".", "..") and part.lower() != ".git"
+                        for part in x.split("/")) for x in paths),
+                    "commit_paths requires explicit relative build file names")
         if "repair_on_failure" in task:
             require(kind == "check" and "target" in task and type(task["repair_on_failure"]) is bool,
                     "repair_on_failure requires a candidate check and boolean")
@@ -271,11 +279,12 @@ class CommandFailed(GateError):
     """An actual process exit, distinct from timeout, permissions or dirty state."""
 
 
-def call(argv, cwd, timeout, log, prompt=None, env=None):
+def call(argv, cwd, timeout, log, prompt=None, env=None, *, split_stderr=False):
     """No shell. Timeout terminates process group. Logs live outside Git."""
-    with log.open("w", encoding="utf-8") as out:
+    errors = log.with_suffix(".stderr.log").open("w") if split_stderr else nullcontext(subprocess.STDOUT)
+    with errors as err, log.open("w", encoding="utf-8") as out:
         proc = subprocess.Popen(argv, cwd=cwd, env=env, text=True, stdin=subprocess.PIPE if prompt is not None else subprocess.DEVNULL,
-                                stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+                                stdout=out, stderr=err, start_new_session=True)
         try:
             proc.communicate(prompt, timeout=timeout)
         except BaseException:
@@ -299,7 +308,11 @@ def agent_call(graph, task, context, log):
               "Use only this worktree and permitted tools. Do not alter the approved graph or approval state. "
               "Respect native permissions. Stop on a missing permission.\n" + json.dumps(context))
     kind = task["kind"]
-    if kind == "build":
+    if kind == "build" and task.get("commit_paths"):
+        prompt += ("\nEdit only commit_paths. Do not stage, commit or merge. The operator has "
+                   "approved a separate runner commit. Only on successful completion reply "
+                   "with exactly READY_TO_COMMIT. Otherwise describe the blocker.")
+    elif kind == "build":
         prompt += "\nImplement and commit the scoped changes and unit tests; do not merge. Use the named equipment only where available."
     else:
         prompt += "\nRead-only; do not change files or commits."
@@ -321,11 +334,35 @@ def agent_call(graph, task, context, log):
         # Do not use bypassPermissions, auto, or unrestricted allowedTools.
         argv = ["claude", "-p", "--permission-mode", "default" if kind == "build" else "plan", "--output-format", "json"]
         if kind == "review": argv += ["--json-schema", json.dumps(REVIEW_SCHEMA)]
-        call(argv, task["worktree"], task["timeout"], log, prompt, env)
+        call(argv, task["worktree"], task["timeout"], log, prompt, env, split_stderr=True)
         result = json.loads(log.read_text())
         require(not result.get("is_error") and not result.get("permission_denials"), "Claude reported an error or denied permission")
         if kind == "review": return result.get("structured_output")
         return str(result.get("result", ""))[-16000:]
+
+
+def commit_edits(graph, task, before, response, log):
+    """Commit only explicitly approved regular files, never a blanket git add."""
+    path = Path(task["worktree"])
+    require(response.strip() == "READY_TO_COMMIT", "Builder did not confirm completion")
+    check_branch(graph, path)
+    require(git(path, "rev-parse", "HEAD") == before, "Builder changed HEAD")
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain=v1", "-z", "--no-renames", "-uall"], cwd=path, timeout=30)
+    files = []
+    for entry in status.split(b"\0"):
+        if not entry:
+            continue
+        name = os.fsdecode(entry[3:])
+        file = path / name
+        require(entry[:3] in (b" M ", b"?? ") and name in task["commit_paths"]
+                and file.is_file() and file.resolve() == file,
+                "Unexpected, staged or non-regular file in runner commit")
+        files.append(name)
+    require(files, "No edits to commit")
+    call(["git", "--literal-pathspecs", "add", "--", *files], path, 30, log.with_suffix(".add.log"))
+    call(["git", "--literal-pathspecs", "commit", "--only", "-m", "Fleet build " + task["id"],
+          "--", *files], path, task["timeout"], log.with_suffix(".commit.log"))
 
 
 def execute_task(graph, task, context, log):
@@ -345,8 +382,18 @@ def execute_on_worktree(graph, task, context, log):
         # present in the consumer checkout. Use only exact, checked commit SHAs.
         for index, commit in enumerate(context.get("merge_commits", [])):
             if not ancestor(path, commit, clean_head(path)):
-                call(["git", "merge", "--no-ff", "--no-edit", commit], path, task["timeout"],
-                     log.with_suffix(f".merge-{index}.log"))
+                merge_head = Path(git(path, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
+                require(not merge_head.exists(), "Worktree already has an unfinished merge")
+                previous = clean_head(path)
+                try:
+                    call(["git", "merge", "--no-ff", "--no-edit", commit], path, task["timeout"],
+                         log.with_suffix(f".merge-{index}.log"))
+                except BaseException:
+                    if merge_head.exists():
+                        call(["git", "merge", "--abort"], path, 30,
+                             log.with_suffix(f".abort-{index}.log"))
+                        require(clean_head(path) == previous, "Merge cleanup requires manual reconciliation")
+                    raise
         merged = clean_head(path)
         require(all(ancestor(path, c, merged) for c in context.get("merge_commits", [])),
                 "Missing verified dependency commit")
@@ -367,6 +414,8 @@ def execute_on_worktree(graph, task, context, log):
         require(clean_head(path) == before, "Test changed candidate worktree")
         return {"commit": before, "returncode": 0}
     response = agent_call(graph, task, context, log)
+    if kind == "build" and task.get("commit_paths"):
+        commit_edits(graph, task, before, response, log)
     after = clean_head(path)
     if kind == "build":
         require(after != before and ancestor(path, before, after), "Builder must commit a new descendant")
@@ -447,7 +496,25 @@ def pause_path(path):
     return path.with_name(path.name + ".pause")
 
 
-def schedule(state, path, executor=execute_task):
+def run_interactively(state, path):
+    """Treat terminal interruption like pause so active work can drain."""
+    interrupted = False
+
+    def request_pause(signum, frame):
+        nonlocal interrupted
+        interrupted = True
+
+    previous = signal.signal(signal.SIGINT, request_pause)
+    try:
+        schedule(state, path, interrupted=lambda: interrupted)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
+    def pause_requested():
+        return interrupted() or pause_path(path).exists()
+
     require(state["stage"] in ("approved", "paused"), "Graph is not approved or paused")
     if state["stage"] == "paused":
         pause_path(path).unlink(missing_ok=True)
@@ -460,10 +527,10 @@ def schedule(state, path, executor=execute_task):
     with ThreadPoolExecutor(max_workers=graph["limits"]["total"]) as pool:
         while True:
             waiting = {}
-            pausing = pause_path(path).exists()
+            pausing = pause_requested()
             candidates = [] if pausing else ready_tasks(graph, state, list(active.values()), waiting)
             for t in candidates:
-                if pause_path(path).exists():
+                if pause_requested():
                     break
                 rec = state["tasks"][t["id"]]
                 context = make_context(state, t)
@@ -475,7 +542,7 @@ def schedule(state, path, executor=execute_task):
                 active[pool.submit(executor, graph, t, context, log)] = t
                 state["peak_concurrency"] = max(state["peak_concurrency"], len(active))
             state["waiting"] = waiting
-            state["pause_requested"] = pause_path(path).exists()
+            state["pause_requested"] = pause_requested()
             save(path, state)
             if not active: break
             done, _ = wait(active, return_when=FIRST_COMPLETED, timeout=0.5)
@@ -486,7 +553,7 @@ def schedule(state, path, executor=execute_task):
                 except Exception as exc:
                     result, error = None, f"{type(exc).__name__}: {exc}"
                 finish(state, t, result, error); save(path, state)
-    if pause_path(path).exists() and any(r["status"] == "pending" for r in state["tasks"].values()):
+    if pause_requested() and any(r["status"] == "pending" for r in state["tasks"].values()):
         state["stage"] = "paused"
         event(state, "operator-paused"); save(path, state); return
     for t in graph["tasks"]:
@@ -516,7 +583,7 @@ def main():
         host_lock = Path.home() / ".avengers-fleet" / "host"
         if args.command in ("status", "pause"):
             # Atomic state snapshots and operator pause requests do not need the host lock.
-            state = json.loads(path.read_text())
+            state = load_state(path)
             require(state["repo"] == str(repo) and state["digest"] == digest({"graph": state["graph"], "base_heads": state["base_heads"]}), "Wrong or altered graph state")
             if args.command == "pause":
                 require(state["stage"] == "running", "Only running missions can be paused")
@@ -526,20 +593,21 @@ def main():
             else:
                 print(json.dumps(state, indent=2))
             return 0
-        with locked(host_lock), locked(path):
+        host_guard = locked(host_lock) if args.command == "run" else nullcontext()
+        with host_guard, locked(path):
             if args.command == "init":
                 require(not path.exists(), "State already exists")
                 state = new_state(repo, normalize(json.loads(Path(args.graph).read_text())), path)
                 save(path, state)
             else:
-                state = json.loads(path.read_text())
+                state = load_state(path)
                 require(state["version"] == 1 and state["repo"] == str(repo) and state["digest"] == digest({"graph": state["graph"], "base_heads": state["base_heads"]}), "Wrong or altered graph state")
                 if args.command == "approve":
                     require(state["stage"] == "proposed" and args.digest == state["digest"], "Approval mismatch")
                     require(validate_worktrees(repo, state["graph"], path) == state["base_heads"], "Worktree changed before approval")
                     state["stage"] = "approved"; event(state, "operator-approved")
                 elif args.command == "run":
-                    schedule(state, path)
+                    run_interactively(state, path)
                 elif args.command == "recover":
                     require(state["stage"] == "running", "No interrupted run")
                     # Operator must first confirm all provider/test processes and external jobs stopped.

@@ -21,10 +21,16 @@ If EXISTS: Run `/avengers-init` to repair legacy imports without overwriting set
 ### 2. Detect Plugin Directory
 
 ```bash
-printf '%s\n' "${CLAUDE_PLUGIN_ROOT:?Plugin root is unavailable; run avengers-init}"
+if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] &&
+   [ -f "$CLAUDE_PLUGIN_ROOT/personas/ironman.md" ] &&
+   [ -f "$CLAUDE_PLUGIN_ROOT/.claude/rules/ironman-delegation.md" ]; then
+  printf '%s\n' "$CLAUDE_PLUGIN_ROOT"
+else
+  echo NOT_CONFIGURED
+fi
 ```
 
-If NOT_CONFIGURED: instruct user to run `/avengers-init` first.
+If the result is `NOT_CONFIGURED`, stop here and use `/avengers-init` to resolve the installation and create the rules.
 
 ### 3. Write Rules File
 
