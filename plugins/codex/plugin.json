@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "avengers-dev",
+  "version": "1.2.0",
+  "description": "Experimental Codex companion to Avengers Dev: Tony Stark architecture, Captain independent review and a local mission gate."
+}

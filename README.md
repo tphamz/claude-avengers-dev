@@ -291,6 +291,16 @@ Run the tests from the plugin root with `python3 -m unittest discover -s tests -
 `tools/` holds dev-only tooling, such as `tools/make-debug-fixture.py` for building
 a debug-session fixture. It is not part of the plugin surface.
 
+## Experimental hybrid graph harness
+
+The optional Codex companion and Claude `/avengers-dev:avengers-fleet` skill
+share an operator-approved graph runner with Claude/Codex routing, worktree
+isolation, bounded independent review loops and resource-aware scheduling.
+See [Fleet](docs/FLEET.md) and [Hybrid Harness](docs/HYBRID-HARNESS.md) for
+installation, configuration, limitations and release checks. Native SDD/BMAD
+relays remain sequential; authenticated cross-platform validation is pending.
+Re-run `/avengers-init` to repair legacy rule imports without replacing settings.
+
 ## License
 
 MIT

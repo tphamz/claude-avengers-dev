@@ -2,7 +2,7 @@
 name: enable-ironman
 description: >
   Activate the IronMan persona for this project. Creates .claude/rules/avengers-dev.md
-  with @include references to the ironman persona. IronMan is activated on next session start.
+  with @path references to the ironman persona. IronMan is activated on next session start.
 allowed-tools: Bash, Read, Write
 ---
 
@@ -16,15 +16,22 @@ allowed-tools: Bash, Read, Write
 test -f .claude/rules/avengers-dev.md && echo "EXISTS" || echo "NOT_FOUND"
 ```
 
-If EXISTS: Check if IronMan is already included. If so, report "IronMan already enabled" and exit (no-op).
+If EXISTS: Run `/avengers-init` to repair legacy imports without overwriting settings. Verify both imports before reporting enabled.
 
 ### 2. Detect Plugin Directory
 
 ```bash
-python3 -c "import json,pathlib; s=json.load(open(pathlib.Path.home()/'.avengers'/'settings.json')); print(s['pluginDirectory'])" 2>/dev/null || echo "NOT_CONFIGURED"
+plugin_dir="${CLAUDE_PLUGIN_ROOT}"
+if [ -n "$plugin_dir" ] &&
+   [ -f "$plugin_dir/personas/ironman.md" ] &&
+   [ -f "$plugin_dir/.claude/rules/ironman-delegation.md" ]; then
+  printf '%s\n' "$plugin_dir"
+else
+  echo NOT_CONFIGURED
+fi
 ```
 
-If NOT_CONFIGURED: instruct user to run `/avengers-init` first.
+If the result is `NOT_CONFIGURED`, stop here and use `/avengers-init` to resolve the installation and create the rules.
 
 ### 3. Write Rules File
 
@@ -33,11 +40,11 @@ Create `.claude/rules/avengers-dev.md`:
 ```markdown
 # Avengers Dev - Active Rules
 
-@include {PLUGIN_DIR}/personas/ironman.md
-@include {PLUGIN_DIR}/.claude/rules/ironman-delegation.md
+@{PLUGIN_DIR}/personas/ironman.md
+@{PLUGIN_DIR}/.claude/rules/ironman-delegation.md
 ```
 
-Where `{PLUGIN_DIR}` is the detected plugin directory (absolute path).
+Where `{PLUGIN_DIR}` is the detected plugin directory (absolute path). Escape each space with a backslash. Preserve unrelated existing rules; verify imports with `/memory` after restarting.
 
 ### 4. Add to .gitignore
 

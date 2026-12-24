@@ -1,7 +1,9 @@
 # SDD Phase B: Build (stub)
 
 Quick and standard tracks. One Thor dispatch per change (re-dispatched in the fix
-loop).
+loop). This is the native sequential compatibility path; do not concurrently
+write `tasks.md` or `tests.md`. The experimental graph runner is separate; see
+`docs/FLEET.md` for the native parallel adapter requirements.
 
 | Procedure | Owner | Mode |
 | --------- | ----- | ---- |
