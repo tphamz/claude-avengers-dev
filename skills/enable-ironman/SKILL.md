@@ -21,10 +21,11 @@ If EXISTS: Run `/avengers-init` to repair legacy imports without overwriting set
 ### 2. Detect Plugin Directory
 
 ```bash
-if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] &&
-   [ -f "$CLAUDE_PLUGIN_ROOT/personas/ironman.md" ] &&
-   [ -f "$CLAUDE_PLUGIN_ROOT/.claude/rules/ironman-delegation.md" ]; then
-  printf '%s\n' "$CLAUDE_PLUGIN_ROOT"
+plugin_dir="${CLAUDE_PLUGIN_ROOT}"
+if [ -n "$plugin_dir" ] &&
+   [ -f "$plugin_dir/personas/ironman.md" ] &&
+   [ -f "$plugin_dir/.claude/rules/ironman-delegation.md" ]; then
+  printf '%s\n' "$plugin_dir"
 else
   echo NOT_CONFIGURED
 fi

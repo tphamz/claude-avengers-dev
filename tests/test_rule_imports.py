@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from pathlib import Path
 import unittest
@@ -6,6 +7,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/avengers-in
 from rule_imports import import_line, import_path, migrate
 
 class RuleImportTests(unittest.TestCase):
+    def test_enable_skill_uses_substituted_plugin_root(self):
+        root = Path(__file__).resolve().parents[1]
+        skill = (root / "skills/enable-ironman/SKILL.md").read_text()
+        script = skill.split("### 2. Detect Plugin Directory")[1].split("```bash")[1].split("```")[0]
+        for directory, expected in ((root, str(root)), (root / "skills", "NOT_CONFIGURED")):
+            rendered = script.replace("${CLAUDE_PLUGIN_ROOT}", str(directory))
+            output = subprocess.check_output(["bash", "-c", rendered], env={}, text=True)
+            self.assertEqual(output.strip(), expected)
+
     def test_new_import_round_trip(self):
         path = '/Users/me/My Plugins/personas/ironman.md'
         self.assertEqual(import_line(path), r'@/Users/me/My\ Plugins/personas/ironman.md')
