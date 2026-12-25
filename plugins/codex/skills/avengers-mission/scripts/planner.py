@@ -17,7 +17,8 @@ def compile_plan(plan):
     """
     require(isinstance(plan, dict), "Plan must be an object")
     allowed = {"id", "objective", "acceptance", "mode", "workflow", "threat", "assembly",
-               "agents", "routing", "limits", "resources", "max_rounds", "units", "integration"}
+               "agents", "routing", "limits", "resources", "max_rounds", "units", "integration",
+               "version", "base_ref"}
     require(set(plan) <= allowed, "Unknown plan field")
     units = plan.get("units")
     require(isinstance(units, list) and 0 < len(units) <= 100, "Expected 1–100 work packages")
@@ -31,7 +32,7 @@ def compile_plan(plan):
 
     def chain(u, integration=False):
         allowed_fields = {"id", "objective", "worktree", "acceptance", "depends_on", "check_argv",
-                          "check_resources", "repair_on_failure", "equipment", "timeout", "commit_paths"}
+                          "check_resources", "repair_on_failure", "equipment", "timeout", "commit_paths", "start"}
         require(set(u) <= allowed_fields, "Unknown work package field")
         name = u["id"]
         deps = u.get("depends_on", [])
@@ -41,8 +42,9 @@ def compile_plan(plan):
                 "objective": u.get("objective"), "worktree": u.get("worktree"),
                 "acceptance": u.get("acceptance"), "depends_on": [d+"-check" for d in deps],
                 "timeout": u.get("timeout", 600)}
-        if "commit_paths" in u:
-            base["commit_paths"] = u["commit_paths"]
+        for field in ("commit_paths", "start"):
+            if field in u:
+                base[field] = u[field]
         if not integration:
             base.update(role="thor", equipment=u.get("equipment", []))
         else:

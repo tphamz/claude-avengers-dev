@@ -6,10 +6,10 @@ This additive prototype supplies one shared Python graph runtime, role routing f
 
 ## Architecture
 
-- Tony Stark proposes a graph from approved requirements (no automatic prompt-to-graph generation in Python). Manual role/provider/equipment and threat choices are allowed. `normalize()` validates the graph, derives the required squad, selects traditional (single slot) vs graph (parallel) from topology when `workflow=auto`, and suggests a threat based on graph size. Risk, ambiguity, migrations and sensitive systems require human judgment and may require a higher profile. Threat names are advisory, not permissions. The operator approves the normalized graph and writer branch names and all initial worktree HEADs via a digest.
+- Tony Stark proposes a graph from approved requirements (no automatic prompt-to-graph generation in Python). Manual role/provider/equipment and threat choices are allowed. `normalize()` validates the graph, derives the required squad, selects traditional (single slot) vs graph (parallel) from topology when `workflow=auto`, and suggests a threat based on graph size. Risk, ambiguity, migrations and sensitive systems require human judgment and may require a higher profile. Threat names are advisory, not permissions. The operator approves the normalized graph, writer branch names, all initial worktree HEADs, the anchor ref with its resolved commit and every review base via a digest.
 - The scheduler admits ready tasks continuously, subject to dependencies, total/provider/builder/reviewer slots, per-worktree isolation and named resource capacities. Checks and reviews take priority when a slot frees. No full-wave barrier. Read-only research can share an unchanged checkout. Running checks count toward total slots. One fleet runner per local user coordinates the shared machine with an advisory host lock; it does not control native sessions launched outside it.
 - The role mapping is hybrid by default: Tony Stark and Captain on Codex; IronMan, BlackWidow, Hulk, Vision and Thor on Claude. Same-provider modes use the same graph. The CLI adapters start fresh sessions; these are explicit role prompts, not proof that every native agent, skill or equipment has been installed/loaded. Nested agents are prohibited by prompt, not by a provider-level enforcement hook. Claude headless default permission mode may deny edits or Git; stop and configure approved least privilege interactively, never bypass permissions. Codex read-only/workspace-write sandbox requests also depend on local configuration. Verify provider login/billing before any run; removing API-key environment variables is not proof of subscription-only billing.
-- Build nodes require dedicated, clean, precreated `avengers/` Git branches/worktrees and actual new commits. Each has exactly one independent review and one executable check. Downstream nodes depend on the check, not the unverified build. A review FAIL sends findings back to the builder and requires a new commit (up to 3 attempts including the first). An approved candidate check can opt into `repair_on_failure: true` for actual nonzero test exits on a clean unchanged candidate; a repair invalidates the prior PASS and requires a fresh review and check, sharing the same bounded builder-attempt budget. By default failed tests escalate. Timeouts, dirty state, CLI errors and integration conflicts fail closed; unrelated work may continue. Integration conflict repair remains operator-led. Independent review receives the exact base/commit and acceptance criteria, not the builder's claims.
+- Build nodes require dedicated, clean, precreated `avengers/` Git branches/worktrees and actual new commits. Each has exactly one independent review and one executable check. Downstream nodes depend on the check, not the unverified build. A review FAIL sends findings back to the builder and requires a new commit (up to 3 attempts including the first) only when every finding is verifiably on a line that unit changed; any other finding stops for operator triage (see [Review coverage](#review-coverage-graph-version-2)). An approved candidate check can opt into `repair_on_failure: true` for actual nonzero test exits on a clean unchanged candidate; a repair invalidates the prior PASS and requires a fresh review and check, sharing the same bounded builder-attempt budget. By default failed tests escalate. Timeouts, dirty state, CLI errors and integration conflicts fail closed; unrelated work may continue. Integration conflict repair remains operator-led. Independent review receives the exact review range from trusted history to the candidate and acceptance criteria, not the builder's claims.
 - Multiple builds require an explicit integration candidate covering all builds. Integration merges verified commit SHAs into a separate `avengers/` worktree, then requires its own review and executable check. No main merge or push. Final acceptance rechecks worktree cleanliness/HEAD for every task and requires human approval. Before a dependent build or integration starts, the runner merges the exact verified candidate commits from its transitive prerequisites into its isolated worktree. It checks ancestry again after the build; merge conflicts stop that task.
 - State is persisted atomically before dispatch, with per-task attempts, logs, events, peak concurrency and commit evidence. `status` can read a snapshot during execution. An interrupted run is not automatically replayed; confirm child processes and external jobs stopped, then `recover` marks unfinished work blocked and preserves evidence for a newly approved graph. An operator may request `pause` from a separate terminal; no new tasks are admitted after the request is observed, active work drains, and `run` resumes the approved graph from `paused` without redispatching passed nodes. Status snapshots include pending task dependency, worktree, resource and capacity reasons. A hard interruption still requires `recover`; no distributed worker, forced cancellation, hot graph mutation, external job reconciliation or hardware telemetry yet. No autonomous agent factory or outer improvement loop.
 
@@ -45,14 +45,14 @@ and its approval digest unchanged.
 | --- | --- |
 | `attempt`, `branch` | One-based logical attempt number and approved writer branch |
 | `expected_head` | Required HEAD before the first step, including the prior candidate on repair |
-| `review_base` | Original review start for this chain, unchanged by merges and repairs |
+| `review_base` | Trusted review start for this chain (merge base of anchor and writer start), unchanged by merges and repairs |
 | `dependencies` | Ordered, deduplicated commit SHAs from verified prerequisite checks |
 | `merges` | Ordered completed steps. Each stores `dependency`, resulting `head` and `already_included` for a no-op |
 | `post_merge_head` | Required builder start after all steps. Initially null when merges remain, otherwise `expected_head` |
 
 The first attempt's post-merge start gives the baseline for cumulative builder
-edits across repairs. Preserve the full review range separately. A merge
-checkpoint alone never counts as a passed task.
+edits across repairs. The full review range starts earlier, at `review_base`.
+A merge checkpoint alone never counts as a passed task.
 
 Each dependency step retains its own timeout. The scheduler saves the result
 before submitting the next step, keeping the same worktree, slots and resource
@@ -75,10 +75,118 @@ Inspection failures include an `error`.
 Git can move HEAD before the next snapshot reaches disk. An unverified
 descendant could be a merge or builder output. An unchanged HEAD cannot rule
 out other effects. Recovery blocks unfinished tasks and escalates the mission
-without replay. Preserve the affected worktree for inspection. **Use a fresh
-worktree at a trusted commit for a new graph.** This version still takes the
-writer's current HEAD as the review base, so blindly reusing that checkout
-can exclude unreviewed changes from the next review.
+without replay. Preserve the affected worktree for inspection. **Prefer a fresh
+worktree at the anchor for a new graph.** A reused checkout that holds commits
+beyond the anchor is refused at `init` unless the writer declares that HEAD
+as its explicit `start`. Those commits then fall inside the next review range
+instead of being adopted as its base.
+
+## Review coverage (graph version 2)
+
+Where a writer starts and where its review starts are separate. Review always
+starts at trusted history.
+
+**Anchor.** A graph with any build or integration must name `base_ref`, a full
+`refs/heads/...` or `refs/remotes/...` ref. It must be an existing branch or
+remote-tracking ref with exactly that name, pointing directly at a commit.
+The runner looks the name up in the list of refs and does not parse it as a
+revision, so a tag or branch that merely resolves from that spelling, a
+describe-style name, a different-case spelling and a symbolic ref (such as
+`refs/remotes/origin/HEAD`) are all refused. Branches and remote-tracking refs
+are shared by linked worktrees, so `--repo` may point at one. `init` stores
+the name and commit as `anchor`, and the digest covers both.
+
+The operator must trust that ref: the runner cannot tell reviewed history from
+unreviewed. Any local commit or reset can move a local branch. A
+remote-tracking ref moves on fetch, on push and on `git update-ref`, and it
+excludes unpushed work, including unpushed work you meant to build on. `init`
+refuses an anchor whose name matches a writer branch of the same graph,
+compared case-folded. An `avengers/` writer branch from another graph is
+accepted; whether its history was ever reviewed rests on operator trust alone.
+
+Limits: the guarantee rests on the local Git object store and refs. Anyone
+who can write to the shared Git directory can defeat it without changing
+anything the operator approves. Replace refs (`git replace`, including
+`--graft`) and `.git/info/grafts` change what `git merge-base` and the
+reviewer's `git diff` see, and the runner does not disable replace objects;
+this was reproduced during review. The same access could move the anchor ref
+itself. The writer-branch comparison does not cover Unicode normalisation
+aliases: a non-ASCII writer branch whose worktree HEAD spells the name
+differently from the listed ref is not recognised as the anchor.
+
+`approve` runs the same lookup again and blocks with `Anchor ref changed since
+proposal; re-propose` if the ref moved, or with the lookup error if it is gone
+or now symbolic. After approval only the pinned SHA is used. `run` and resume
+never read the ref again.
+
+**Writer start.** A writer worktree must sit exactly at the anchor commit.
+To start anywhere else, set `"start": "<full 40-character SHA>"` on the build
+or integration task (or planner unit / `integration`). `init` blocks unless
+HEAD equals it. This is how a stacked branch or a recovered checkout is
+declared on purpose.
+
+**Review base.** For each writer, `review_bases[worktree]` is the unique merge
+base of the anchor commit and the writer start. At the anchor that is the
+anchor itself. A start ahead of the anchor gives the anchor, so the review also
+covers every commit between them. A start behind the anchor gives the start.
+`init` blocks when the two share no history or have more than one merge base
+(criss-cross merges); rebase or pick another anchor. The base stays fixed
+through dependency merges and repairs. It is the `base` of the task result and
+the `review_base` of every writer attempt.
+
+**Review range.** The reviewer is told that the authoritative scope is the
+full tree diff `git diff <base> <candidate>`. Every change in it is in scope,
+including commits this unit did not write and branches a builder merged in.
+A reviewer may therefore fail a unit for inherited changes. That is intended:
+a stacked or unverified start buys a wider review. The context also carries
+`review_range.segments`, consecutive endpoint pairs from base to candidate, as
+a reading aid: `inherited` (review base to writer start), `dependencies`
+(writer start to the first attempt's post-merge head) and `unit` (from there to
+the candidate) for a build; `inherited` and `integration` for an integration.
+Empty segments are omitted. `verified_dependencies` lists commits that already
+passed their own gate in this graph. Before the reviewer starts, the runner
+checks that the segments chain from base to candidate along Git ancestry.
+A version 2 review without a range, or a writer without a stored review base,
+is blocked instead of falling back to the writer's HEAD.
+
+**Review schema 2.** Each finding has `severity`, `location`, `description`,
+`attribution` (`local`, `upstream` or `unknown`), `path` (repo-relative file,
+`""` if none) and `line` (1-based line in the candidate version, `0` if none).
+`local` means the defect is on lines changed in the `unit` segment. An
+integration candidate has no `unit` segment; its reviewer uses `upstream` for
+a defect that came from a merged unit and `unknown` otherwise. A stored
+review result carries `"review_schema": 2`.
+
+**Repair or triage.** The label is a claim, so the runner checks it. A finding
+goes back to the builder only if it is labelled `local`, names a relative path
+and a positive line, the path is in `commit_paths` when the task has them, and
+that line lies in a new-side hunk of a zero-context diff of that one regular
+file from the first post-merge head to the candidate. The check uses Git
+plumbing with explicit options and drops `GIT_DIFF_OPTS` and
+`GIT_EXTERNAL_DIFF`, so operator diff config and environment cannot widen a
+hunk. Renames are not followed: a file the unit renamed counts as wholly
+changed by the unit, including lines it inherited. The baseline is
+cumulative: a line written in attempt 1 is still local at the review of
+attempt 2. A pure deletion has no new-side line, and a finding without a
+changed line (`line: 0`, a file-level or design finding) cannot be verified.
+Both go to triage. So do `upstream` and `unknown`, missing attempt evidence,
+dependencies that differ between attempts and any Git error during the check.
+One such finding stops the whole report, including its local findings. The
+builder keeps its result and attempt count, no gate is reset, and the review
+fails with `Review findings need operator triage`. `tasks[review].triage` lists
+each finding index with a reason, a `review-escalated` event is recorded and
+the mission ends `escalated`. Failed-check repair is unchanged.
+
+**Version 1 missions.** `init` writes state version 2. A graph may state
+`"version": 2`; any other value is refused. A version 1 state still loads for
+`status`, `pause` and `recover`. If it contains a build or integration,
+`approve`, `run` and `accept` block and leave the file untouched: inspect or
+recover it, then re-propose the work with `base_ref`. A version 1 mission
+without writers continues to work.
+
+The single-mission manual gate (`harness.py`) uses the same finding schema.
+It still takes its base from the checkout HEAD at `init`; anchoring it is out
+of scope here.
 
 ## Shared E2E resources
 
@@ -93,11 +201,11 @@ Python >=3.9, Git, both authenticated CLIs as appropriate. Install the existing 
 PROJECT=$PWD
 PLUGIN=/absolute/path/to/claude-avengers-dev
 FLEET="$PLUGIN/plugins/codex/skills/avengers-mission/scripts/fleet.py"
-git worktree add -b avengers/example ../avengers-example HEAD
+git worktree add -b avengers/example ../avengers-example main  # start at the anchor (base_ref)
 # Prepare graph.json outside the checkout; replace paths with absolute paths.
 STATE="$HOME/.avengers-fleet/example.json"
 python3 "$FLEET" --repo "$PROJECT" --state "$STATE" init /path/to/graph.json
-# Inspect the effective graph, commands, writer branches, worktree base SHAs and digest.
+# Inspect the effective graph, commands, writer branches, anchor ref and commit, worktree and review base SHAs and digest.
 python3 "$FLEET" --repo "$PROJECT" --state "$STATE" approve DIGEST
 python3 "$FLEET" --repo "$PROJECT" --state "$STATE" run
 # Inspect actual evidence, logs and every candidate before accepting.
@@ -112,6 +220,7 @@ Minimal graph example (one builder is a linear graph):
   "id": "example", "objective": "Add a tested health endpoint",
   "acceptance": ["Endpoint is correct and tested"],
   "mode": "hybrid", "workflow": "auto", "threat": "auto", "assembly": "auto",
+  "base_ref": "refs/heads/main",
   "tasks": [
     {"id":"build","kind":"build","role":"thor","worktree":"/absolute/avengers-example","objective":"Implement health endpoint with tests","acceptance":["Endpoint returns HTTP 200"]},
     {"id":"review","kind":"review","role":"captain","worktree":"/absolute/avengers-example","objective":"Review exact candidate","target":"build","depends_on":["build"]},
@@ -135,6 +244,7 @@ creates worktrees. The operator still approves the graph and pinned Git bases.
 {
   "id": "feature", "objective": "Add API and UI", "acceptance": ["Both work together"],
   "mode": "hybrid", "workflow": "auto", "threat": "auto",
+  "base_ref": "refs/heads/main",
   "units": [
     {"id":"api", "objective":"Implement API", "worktree":"/absolute/api", "acceptance":["API contract passes"], "check_argv":["pytest","tests/api"], "check_resources":{"database":1}, "repair_on_failure":true},
     {"id":"ui", "objective":"Implement UI", "worktree":"/absolute/ui", "depends_on":["api"], "acceptance":["UI integrates with API"], "check_argv":["npm","test"]}

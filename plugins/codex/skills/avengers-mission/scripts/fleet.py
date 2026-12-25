@@ -17,8 +17,8 @@ import subprocess
 import tempfile
 import time
 
-from harness import (GateError, REVIEW_SCHEMA, ancestor, clean_head, digest, event,
-                     git, load_state, locked, nonempty, require, save, validate_review)
+from harness import (GateError, REVIEW_SCHEMA, REVIEW_SCHEMA_VERSION, ancestor, clean_head, digest,
+                     event, git, load_state, locked, nonempty, require, save, validate_review)
 
 ROLES = {"tony-stark", "ironman", "blackwidow", "thor", "captain", "hulk", "vision"}
 THREATS = ("street", "loki", "ultron", "thanos", "doom")
@@ -28,6 +28,17 @@ DEFAULT_ROLES = {r: "codex" if r in ("tony-stark", "captain") else "claude" for 
 KINDS = {"research", "build", "review", "check", "integrate"}
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\Z")
 MAX_ROUNDS = 3
+GRAPH_VERSION = 2
+WRITERS = ("build", "integrate")
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+ANCHOR_SPACES = ("refs/heads/", "refs/remotes/")
+REF_FORBIDDEN = ("..", "~", "^", ":", "?", "*", "[", "\\", "@{")
+HUNK = re.compile(rb"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+LEGACY = "Legacy mission predates review-coverage policy; inspect or recover it, then re-propose with base_ref"
+RANGE = "Review range is not a linear ancestry chain"
+ANCHOR = "Anchor must be an existing branch or remote-tracking ref, not a symbolic ref"
+ANCHOR_ROW = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(symref)"
+DIFF_ENV = ("GIT_DIFF_OPTS", "GIT_EXTERNAL_DIFF")
 
 
 def slug(value):
@@ -40,6 +51,20 @@ def posint(value, maximum=64):
 
 def strings(value):
     return isinstance(value, list) and all(nonempty(x) for x in value)
+
+
+def sha(value):
+    return isinstance(value, str) and bool(SHA.fullmatch(value))
+
+
+def valid_ref(value):
+    """Syntax only. Git re-checks the name and resolves it when the state is created."""
+    if not isinstance(value, str) or not value.startswith(ANCHOR_SPACES):
+        return False
+    rest = value.split("/", 2)[2]
+    return (bool(rest) and not rest.startswith("-") and not value.endswith(("/", ".lock"))
+            and all(value.split("/")) and not any(x in value for x in REF_FORBIDDEN)
+            and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value))
 
 
 def valid_argv(value):
@@ -60,8 +85,14 @@ def normalize(raw):
     """Validate before approval. Resolve defaults; digest binds effective policy."""
     require(isinstance(raw, dict), "Graph must be an object")
     allowed = {"id", "objective", "mode", "workflow", "threat", "assembly", "agents",
-               "routing", "limits", "resources", "tasks", "acceptance", "max_rounds"}
+               "routing", "limits", "resources", "tasks", "acceptance", "max_rounds",
+               "version", "base_ref"}
     require(set(raw) <= allowed, "Unknown graph field")
+    version = raw.get("version", GRAPH_VERSION)
+    require(type(version) is int and version == GRAPH_VERSION,
+            "Unsupported graph version; re-propose as version 2 with base_ref")
+    require("base_ref" not in raw or valid_ref(raw["base_ref"]),
+            "base_ref must be a full refs/heads/ or refs/remotes/ name")
     require(slug(raw.get("id")) and nonempty(raw.get("objective")), "Invalid id/objective")
     require(strings(raw.get("acceptance")) and raw["acceptance"], "Acceptance criteria required")
     mode = raw.get("mode", "hybrid")
@@ -91,7 +122,7 @@ def normalize(raw):
     require(isinstance(tasks, list) and 0 < len(tasks) <= 500, "Graph must contain 1–500 tasks")
     nodes = {}
     for item in tasks:
-        require(isinstance(item, dict) and set(item) <= {"id", "kind", "role", "objective", "depends_on", "worktree", "resources", "argv", "target", "timeout", "acceptance", "equipment", "repair_on_failure", "commit_paths"}, "Unknown task field")
+        require(isinstance(item, dict) and set(item) <= {"id", "kind", "role", "objective", "depends_on", "worktree", "resources", "argv", "target", "timeout", "acceptance", "equipment", "repair_on_failure", "commit_paths", "start"}, "Unknown task field")
         task = dict(item)
         tid = task.get("id")
         kind = task.get("kind")
@@ -114,12 +145,15 @@ def normalize(raw):
                         part not in ("", ".", "..") and part.lower() != ".git"
                         for part in x.split("/")) for x in paths),
                     "commit_paths requires explicit relative build file names")
+        if "start" in task:
+            require(kind in WRITERS and sha(task["start"]),
+                    "start requires a build/integration and a full lowercase commit SHA")
         if "repair_on_failure" in task:
             require(kind == "check" and "target" in task and type(task["repair_on_failure"]) is bool,
                     "repair_on_failure requires a candidate check and boolean")
         require(posint(task.setdefault("timeout", 600), 86400), "Invalid timeout")
         require(strings(task.setdefault("acceptance", [])), "Invalid task acceptance")
-        if kind in ("build", "integrate"):
+        if kind in WRITERS:
             require(task["acceptance"], "Build/integration must declare acceptance criteria")
         require(strings(task.setdefault("equipment", [])), "Invalid equipment")
         if kind in ("research", "build", "review"):
@@ -146,7 +180,7 @@ def normalize(raw):
         width = max(width, len(wave)); seen.update(wave); pending -= wave
     gate = {}
     for tid, task in nodes.items():
-        if task["kind"] in ("build", "integrate"):
+        if task["kind"] in WRITERS:
             reviews = [i for i, t in nodes.items() if t["kind"] == "review" and t.get("target") == tid]
             checks = [i for i, t in nodes.items() if t["kind"] == "check" and t.get("target") == tid]
             require(len(reviews) == len(checks) == 1, f"{tid} requires exactly one independent review and check")
@@ -168,8 +202,9 @@ def normalize(raw):
             if nodes[dep]["kind"] == "review":
                 require(tid == gate[nodes[dep]["target"]]["check"], "Downstream dependency must use candidate check, not review")
     # One writer per worktree. No branch reuse between candidate chains.
-    writers = [t["worktree"] for t in nodes.values() if t["kind"] in ("build", "integrate")]
+    writers = [t["worktree"] for t in nodes.values() if t["kind"] in WRITERS]
     require(len(writers) == len(set(writers)), "Each build/integration needs a distinct worktree")
+    require(not writers or "base_ref" in raw, "Build/integration graphs require base_ref")
     require(all(t["worktree"] not in writers for t in nodes.values() if t["kind"] == "research" or (t["kind"] == "check" and "target" not in t)), "Non-candidate tasks must not use a candidate worktree")
     builds = [i for i,t in nodes.items() if t["kind"] == "build"]
     if len(builds) > 1:
@@ -188,10 +223,13 @@ def normalize(raw):
         threat = THREATS[4 if builds >= 8 or len(nodes) >= 35 else 3 if builds >= 4 else 2 if builds >= 2 or any(t["kind"] == "integrate" for t in nodes.values()) else 1 if builds else 0]
     if workflow == "traditional":
         limits["total"] = 1
-    return {"id": raw["id"], "objective": raw["objective"], "acceptance": raw["acceptance"],
-            "mode": mode, "workflow": workflow, "threat": threat, "assembly": assembly,
-            "agents": sorted(chosen), "routing": routing, "limits": limits, "resources": resources,
-            "max_rounds": max_rounds, "tasks": list(nodes.values())}
+    graph = {"version": GRAPH_VERSION, "id": raw["id"], "objective": raw["objective"], "acceptance": raw["acceptance"],
+             "mode": mode, "workflow": workflow, "threat": threat, "assembly": assembly,
+             "agents": sorted(chosen), "routing": routing, "limits": limits, "resources": resources,
+             "max_rounds": max_rounds, "tasks": list(nodes.values())}
+    if "base_ref" in raw:
+        graph["base_ref"] = raw["base_ref"]
+    return graph
 
 
 def check_branch(graph, path):
@@ -211,7 +249,7 @@ def validate_worktrees(repo, graph, state_path):
             require(git(path, "rev-parse", "--path-format=absolute", "--git-common-dir") == common, "Worktree belongs to another repository")
             require(state_path != path and path not in state_path.parents, "State must be outside every worktree")
             heads[path] = clean_head(path)
-        if task["kind"] in ("build", "integrate"):
+        if task["kind"] in WRITERS:
             require(path != repo, "Writers require dedicated worktrees, not root checkout")
             branch = git(path, "symbolic-ref", "--short", "HEAD")
             require(branch.startswith("avengers/") and branch not in branches, "Writer branch must be unique and start avengers/")
@@ -221,16 +259,70 @@ def validate_worktrees(repo, graph, state_path):
     return {str(k): v for k, v in heads.items()}
 
 
+def probe(repo, *args):
+    """Exit status and output, for Git commands whose nonzero exit is an answer."""
+    done = subprocess.run(["git", "-C", str(repo), *args], text=True, timeout=30, capture_output=True)
+    return done.returncode, done.stdout.strip()
+
+
+def resolve_anchor(repo, graph):
+    """Pin the trusted ref by enumeration. Revision parsing would also accept
+    describe-style names, other namespaces and case variants of another ref."""
+    ref = graph["base_ref"]
+    require(probe(repo, "check-ref-format", ref)[0] == 0, "Invalid anchor ref name")
+    listed = subprocess.check_output(["git", "-C", str(repo), "for-each-ref", ANCHOR_ROW, ref],
+                                     text=True, timeout=30)
+    # A pattern also matches as a directory prefix; only the exact name counts.
+    rows = [row.split("\0") for row in listed.split("\n") if row.split("\0")[0] == ref]
+    require(len(rows) == 1 and len(rows[0]) == 4, ANCHOR)
+    _, commit, kind, symref = rows[0]
+    require(kind == "commit" and sha(commit) and not symref, ANCHOR)
+    return {"ref": ref, "commit": commit}
+
+
+def trusted_base(repo, anchor, head):
+    """Review starts at the only history the anchor and the writer start share."""
+    code, out = probe(repo, "merge-base", "--all", anchor, head)
+    require(code in (0, 1), "Cannot compare writer start with the anchor")
+    bases = out.split()
+    require(bases, "Writer start shares no history with the anchor")
+    require(len(bases) == 1, "Ambiguous merge base between anchor and writer start")
+    return bases[0]
+
+
+def state_digest(state):
+    if state["version"] == 1:
+        return digest({"graph": state["graph"], "base_heads": state["base_heads"]})
+    return digest({"graph": state["graph"], "base_heads": state["base_heads"],
+                   "anchor": state.get("anchor"), "review_bases": state.get("review_bases", {})})
+
+
 def new_state(repo, graph, state_path):
+    writers = [t for t in graph["tasks"] if t["kind"] in WRITERS]
     graph = {**graph, "writer_branches": {
-        t["worktree"]: git(Path(t["worktree"]), "symbolic-ref", "--short", "HEAD")
-        for t in graph["tasks"] if t["kind"] in ("build", "integrate")
-    }}
+        t["worktree"]: git(Path(t["worktree"]), "symbolic-ref", "--short", "HEAD") for t in writers}}
     heads = validate_worktrees(repo, graph, state_path)
-    return {"version": 1, "repo": str(repo), "graph": graph, "digest": digest({"graph": graph, "base_heads": heads}),
-            "base_heads": heads, "stage": "proposed",
-            "tasks": {t["id"]: {"status": "pending", "attempts": 0, "history": []} for t in graph["tasks"]},
-            "events": [], "peak_concurrency": 0}
+    state = {"version": GRAPH_VERSION, "repo": str(repo), "graph": graph, "base_heads": heads, "stage": "proposed",
+             "tasks": {t["id"]: {"status": "pending", "attempts": 0, "history": []} for t in graph["tasks"]},
+             "events": [], "peak_concurrency": 0}
+    if "base_ref" in graph:
+        # Case-folded: HEAD may spell a branch differently from its ref on some filesystems.
+        require(all(graph["base_ref"].casefold() != ("refs/heads/" + b).casefold()
+                    for b in graph["writer_branches"].values()),
+                "Anchor cannot be a writer branch of this graph")
+        anchor = resolve_anchor(repo, graph)
+        bases = {}
+        for task in writers:
+            head = heads[task["worktree"]]
+            if "start" in task:
+                require(head == task["start"], "Writer worktree is not at its declared start")
+            else:
+                require(head == anchor["commit"],
+                        "Writer worktree is not at the anchor; reset it or declare an explicit start")
+            bases[task["worktree"]] = trusted_base(repo, anchor["commit"], head)
+        state.update(anchor=anchor, review_bases=bases)
+    state["digest"] = state_digest(state)
+    return state
 
 
 def provider(graph, task):
@@ -318,6 +410,19 @@ def agent_call(graph, task, context, log):
         prompt += "\nRead-only; do not change files or commits."
     if kind == "review":
         prompt += "\nIndependently inspect exact base/candidate and criteria. PASS only with no findings. Return structured review. Do not rely on builder claims."
+        scope = context.get("review_range")
+        if scope:
+            prompt += (f"\nAuthoritative scope: the full tree diff `git diff {scope['base']} {scope['candidate']}`. "
+                       "EVERY change in it is in scope, including inherited commits this unit did not write. "
+                       "review_range.segments are consecutive tree diffs composing that range, a reading aid only. "
+                       "verified_dependencies already passed their own gate in this graph.")
+            if all(segment["label"] != "unit" for segment in scope["segments"]):
+                prompt += (" This is an integration candidate and has no `unit` segment: use `upstream` "
+                           "for a defect that came from a merged unit and `unknown` otherwise.")
+        prompt += ("\nEach finding needs attribution: `local` when the defect is on lines changed in the "
+                   "`unit` segment; `upstream` when it lies in inherited or dependency changes or outside "
+                   "this unit's scope; `unknown` when unsure. `path` is the repo-relative file (\"\" if none) "
+                   "and `line` its 1-based line in the candidate version of that file (0 if none).")
     env = dict(os.environ)
     for k in ("OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
         env.pop(k, None)
@@ -401,11 +506,19 @@ def execute_on_worktree(graph, task, context, log):
     path, kind = Path(task["worktree"]), task["kind"]
     before = clean_head(path)
     require(before == context["expected_head"], "Worktree changed outside scheduler; stop")
-    if kind in ("build", "integrate"):
+    if kind in WRITERS:
         require(all(ancestor(path, c, before) for c in context.get("merge_commits", [])),
                 "Missing verified dependency commit")
         if kind == "integrate":
             return {"base": context["chain_base"], "commit": before}
+    scope = context.get("review_range") if kind == "review" else None
+    require(kind != "review" or scope or graph.get("version") != GRAPH_VERSION, "Review range missing")
+    if scope:
+        at = scope["base"]
+        for segment in scope["segments"]:
+            require(segment["from"] == at and ancestor(path, at, segment["to"]), RANGE)
+            at = segment["to"]
+        require(at == scope["candidate"] == before and ancestor(path, scope["base"], at), RANGE)
     if kind == "check":
         try:
             call(task["argv"], path, task["timeout"], log)
@@ -429,9 +542,34 @@ def execute_on_worktree(graph, task, context, log):
     require(after == before, "Read-only agent changed candidate")
     if kind == "review":
         validate_review(response)
-        return {"commit": before, "review": response}
+        return {"commit": before, "review": response, "review_schema": REVIEW_SCHEMA_VERSION}
     require(nonempty(response), "No research result")
     return {"commit": before, "summary": response}
+
+
+def chain_base(state, worktree):
+    """Where review starts. Only legacy states and non-writer worktrees fall back
+    to the checkout HEAD at proposal."""
+    bases = state.get("review_bases", {})
+    if worktree in bases:
+        return bases[worktree]
+    require(state.get("version") == 1 or worktree not in state["graph"]["writer_branches"],
+            "Review base missing for writer worktree")
+    return state["base_heads"][worktree]
+
+
+def review_segments(state, target):
+    """Consecutive endpoint pairs composing review base → candidate. State only, no Git."""
+    rec = state["tasks"][target["id"]]
+    start, candidate = state["base_heads"][target["worktree"]], rec["result"]["commit"]
+    points = [("inherited", chain_base(state, target["worktree"]), start)]
+    if target["kind"] == "build":
+        # Always the first attempt: repairs accumulate in the same unit segment.
+        baseline = rec["writer_attempts"][0]["post_merge_head"]
+        points += [("dependencies", start, baseline), ("unit", baseline, candidate)]
+    else:
+        points.append(("integration", start, candidate))
+    return [{"label": label, "from": a, "to": b} for label, a, b in points if a != b]
 
 
 def make_context(state, task):
@@ -439,17 +577,25 @@ def make_context(state, task):
     record = records[task["id"]]
     context = {"mission": graph["objective"], "acceptance": graph["acceptance"], "task": task,
                "expected_head": record.get("repair_head", state["base_heads"][task["worktree"]]),
-               "chain_base": state["base_heads"][task["worktree"]],
+               "chain_base": chain_base(state, task["worktree"]),
                "dependencies": {d: records[d].get("result") for d in task["depends_on"]}}
     if task["kind"] == "review":
         result = records[task["target"]]["result"]
         context["expected_head"] = result["commit"]
         # No builder's summary or Tony's verdict supplied to independent Captain.
         context["dependencies"] = {task["target"]: {k: result[k] for k in ("base", "commit")}}
-        context["target_acceptance"] = next(t["acceptance"] for t in graph["tasks"] if t["id"] == task["target"])
+        target = next(t for t in graph["tasks"] if t["id"] == task["target"])
+        context["target_acceptance"] = target["acceptance"]
+        attempts = records[task["target"]].get("writer_attempts")
+        if attempts:
+            context["review_range"] = {
+                "base": result["base"], "candidate": result["commit"],
+                "writer_start": state["base_heads"][task["worktree"]],
+                "verified_dependencies": attempts[0]["dependencies"],
+                "segments": review_segments(state, target)}
     elif task["kind"] == "check" and "target" in task:
         context["expected_head"] = records[task["target"]]["result"]["commit"]
-    elif task["kind"] in ("build", "integrate"):
+    elif task["kind"] in WRITERS:
         nodes = {t["id"]: t for t in graph["tasks"]}
         # Include verified candidates behind research/check dependencies as well.
         # A stable graph order makes merging reproducible.
@@ -460,6 +606,63 @@ def make_context(state, task):
     if "repair" in record:
         context["repair"] = record["repair"]
     return context
+
+
+def changed_lines(path, baseline, candidate, name):
+    """New-side line ranges of one file. Deletions, binaries and untouched files cover nothing."""
+    base = ["git", "-C", str(path), "--literal-pathspecs"]
+    # A directory would pool the hunks of every file below it; only a regular file has lines.
+    if not subprocess.check_output(base + ["ls-tree", candidate, "--", name], timeout=30).startswith(b"100"):
+        return []
+    # Plumbing ignores diff UI config. GIT_DIFF_OPTS overrides even an explicit --unified.
+    env = {k: v for k, v in os.environ.items() if k not in DIFF_ENV}
+    out = subprocess.check_output(
+        base + ["diff-tree", "-p", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+                "--unified=0", "--inter-hunk-context=0", baseline, candidate, "--", name], env=env, timeout=30)
+    ranges = []
+    # Newline only: a bare carriage return inside an added line must not start a "line".
+    for line in out.split(b"\n"):
+        found = HUNK.match(line)
+        if found:
+            first, count = int(found.group(1)), int(found.group(2) or 1)
+            ranges.append(range(first, first + count))
+    return ranges
+
+
+def triage_reason(finding, target, lines):
+    """Why a finding cannot go back to the builder; None when it is verifiably local."""
+    if finding["attribution"] != "local":
+        return "attributed " + finding["attribution"]
+    name, line = finding["path"], finding["line"]
+    if not (name and not Path(name).is_absolute() and line > 0
+            and all(part not in ("", ".", "..") for part in name.split("/"))):
+        return "no changed line named"
+    if "commit_paths" in target and name not in target["commit_paths"]:
+        return "path outside commit_paths"
+    if not any(line in span for span in lines(name)):
+        return "line not changed by this unit"
+    return None
+
+
+def triage_review(state, target, builder, review):
+    """Findings the builder may not repair. Any doubt or error escalates; never raises."""
+    try:
+        attempts = builder.get("writer_attempts") or []
+        require(attempts and attempts[0]["post_merge_head"], "no unit baseline evidence")
+        require(all(a["dependencies"] == attempts[0]["dependencies"] for a in attempts),
+                "dependencies changed between attempts")
+        unit = next((s for s in review_segments(state, target) if s["label"] == "unit"), None)
+        require(unit, "unit made no change")
+        cache = {}
+
+        def lines(name):
+            if name not in cache:
+                cache[name] = changed_lines(target["worktree"], unit["from"], unit["to"], name)
+            return cache[name]
+        reasons = [(i, triage_reason(f, target, lines)) for i, f in enumerate(review["findings"])]
+        return [{"finding": i, "reason": why} for i, why in reasons if why]
+    except Exception as exc:
+        return [{"finding": None, "reason": f"attribution not verifiable ({type(exc).__name__}: {exc})"}]
 
 
 def finish(state, task, result, error):
@@ -476,7 +679,14 @@ def finish(state, task, result, error):
         rec["error"] = "Independent review failed" if review_failed else result["test_failure"]
         builder = records[task["target"]]
         target = next(t for t in graph["tasks"] if t["id"] == task["target"])
-        if target["kind"] == "build" and builder["attempts"] < graph["max_rounds"]:
+        triage = triage_review(state, target, builder, result["review"]) if review_failed and target["kind"] == "build" else []
+        if triage:
+            # Even one unverified finding stops the loop: a builder must not edit
+            # outside its own changed lines, nor repair half a report.
+            rec["error"] = "Review findings need operator triage"; rec["triage"] = triage
+            event(state, "review-escalated", task=task["id"], target=target["id"],
+                  findings=len(result["review"]["findings"]))
+        elif target["kind"] == "build" and builder["attempts"] < graph["max_rounds"]:
             builder["repair"] = result["review"] if review_failed else {
                 "test_failure": result["test_failure"], "argv": task["argv"],
                 "instruction": "Reproduce and fix within approved scope; do not run unleased shared resources."}
@@ -599,7 +809,7 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
         rec = state["tasks"][task["id"]]
         log = Path(rec["log"])
         step = None
-        if task["kind"] in ("build", "integrate"):
+        if task["kind"] in WRITERS:
             attempt = rec["writer_attempts"][-1]
             index = len(attempt["merges"])
             if index < len(attempt["dependencies"]):
@@ -624,7 +834,7 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
                 log = logdir / f"{t['id']}-{rec['attempts']}.log"
                 rec["log"] = str(log)
                 event(state, "dispatch", task=t["id"], provider=provider(graph, t), resources=t["resources"])
-                if t["kind"] in ("build", "integrate"):
+                if t["kind"] in WRITERS:
                     begin_writer_attempt(graph, t, rec, context)
                 save(path, state)  # persist reservation before launching process
                 submit_next(t, context)
@@ -661,6 +871,19 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
     event(state, "schedule-end", stage=state["stage"]); save(path, state)
 
 
+def load_verified(path, repo, command):
+    """Version 1 stays readable and recoverable; its writers can no longer advance."""
+    state = load_state(path)
+    require(state.get("version") in (1, GRAPH_VERSION), "Unsupported state version; re-propose as version 2")
+    require(state["repo"] == str(repo) and state["digest"] == state_digest(state), "Wrong or altered graph state")
+    # Checked here so the scheduler loop never meets a writer without a review base.
+    require(state["version"] == 1 or set(state["graph"]["writer_branches"]) <= set(state.get("review_bases", {})),
+            "Review base missing for writer worktree")
+    if state["version"] == 1 and command in ("approve", "run", "accept"):
+        require(all(t["kind"] not in WRITERS for t in state["graph"]["tasks"]), LEGACY)
+    return state
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True); parser.add_argument("--state", required=True)
@@ -680,8 +903,7 @@ def main():
         host_lock = Path.home() / ".avengers-fleet" / "host"
         if args.command in ("status", "pause"):
             # Atomic state snapshots and operator pause requests do not need the host lock.
-            state = load_state(path)
-            require(state["repo"] == str(repo) and state["digest"] == digest({"graph": state["graph"], "base_heads": state["base_heads"]}), "Wrong or altered graph state")
+            state = load_verified(path, repo, args.command)
             if args.command == "pause":
                 require(state["stage"] == "running", "Only running missions can be paused")
                 fd = os.open(str(pause_path(path)), os.O_CREAT | os.O_WRONLY, 0o600)
@@ -697,11 +919,13 @@ def main():
                 state = new_state(repo, normalize(json.loads(Path(args.graph).read_text())), path)
                 save(path, state)
             else:
-                state = load_state(path)
-                require(state["version"] == 1 and state["repo"] == str(repo) and state["digest"] == digest({"graph": state["graph"], "base_heads": state["base_heads"]}), "Wrong or altered graph state")
+                state = load_verified(path, repo, args.command)
                 if args.command == "approve":
                     require(state["stage"] == "proposed" and args.digest == state["digest"], "Approval mismatch")
                     require(validate_worktrees(repo, state["graph"], path) == state["base_heads"], "Worktree changed before approval")
+                    # Last resolution of the ref. Run and resume use the pinned commit only.
+                    require(not state.get("anchor") or resolve_anchor(repo, state["graph"]) == state["anchor"],
+                            "Anchor ref changed since proposal; re-propose")
                     state["stage"] = "approved"; event(state, "operator-approved")
                 elif args.command == "run":
                     run_interactively(state, path)
