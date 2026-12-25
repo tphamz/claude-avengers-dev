@@ -313,9 +313,13 @@ the named line in it. That happens when the review range is wider than the
 unit, for example a file that is binary at the anchor and was made text by an
 inherited commit. The finding path and the stored paths are compared in their
 Unicode canonical caseless form, the same folding the anchor rule uses, so a
-finding that spells the path in another case or normalisation is vetoed too;
-on a volume that folds those, Git would resolve it to the flagged file. Two
-paths that differ only that way are therefore both vetoed. The unit side
+finding that spells the path in another case or normalisation is vetoed too.
+The normalisation half is needed: Git on macOS precomposes its arguments
+(`core.precomposeunicode`), so a finding that names the flagged file in
+decomposed form would otherwise pass the hunk check. Folding case as well is
+defensive: Git does not resolve a case variant of a path, so it can only
+cause an extra escalation. Two paths that differ only by case or
+normalisation are therefore both vetoed. The unit side
 comes second: when Git prints only a `Binary files ... differ` notice for the
 unit's diff of the file, the reason is `path is binary in the unit diff; no
 line check`. Both follow Git's own classification, attributes included, so a
@@ -323,6 +327,14 @@ text file forced binary by an attribute such as `-diff` is covered. The veto
 runs after the label, path and `commit_paths` checks and before the hunk
 check; the other reasons keep their text. A review result without
 `unrepairable` counts as missing evidence and goes to triage.
+
+The repair rule looks at what the unit changed, not at the inventory. A
+finding on a path that is not in the reviewed inventory can therefore still
+go back to the builder when the unit itself changed that line. Example: the
+inherited start changed a file and the unit restored it, so the file has no
+net change in the review range while the unit diff has a hunk. This is by
+design. A binary or submodule path of that shape is still vetoed by the
+unit-side check.
 
 One such finding stops the whole report, including its local findings. The
 builder keeps its result and attempt count, no gate is reset, and the review
@@ -346,8 +358,10 @@ is missing or is not exactly this runner's integer, and leave the file
 untouched: `Mission was not proposed under this runner's review policy;
 inspect or recover it, then re-propose from trusted history`. The scheduler
 refuses such a state as well, before it changes anything. `status` always
-works; `pause` and `recover` work on a running mission as before. Missions
-without writers record no policy and are not affected.
+works; `pause` and `recover` work on a running mission as before. `recover`
+applies only to an interrupted (running) mission; for a proposed, paused or
+verified one the remedy is the re-proposal described below. Missions without
+writers record no policy and are not affected.
 
 Every writer state from an earlier build of the review-coverage change, up to
 and including commit `f382eb8`, is refused this way: proposals, paused

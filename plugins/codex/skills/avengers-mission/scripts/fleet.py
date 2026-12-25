@@ -857,8 +857,8 @@ def triage_reason(finding, target, lines, vetoed):
         return "no changed line named"
     if "commit_paths" in target and name not in target["commit_paths"]:
         return "path outside commit_paths"
-    # Folded: a finding may spell the path in another case or Unicode normalisation, and a
-    # volume that folds those would let Git resolve it to the flagged file all the same.
+    # Folded: Git on macOS precomposes its arguments, so a finding that names the flagged file
+    # in decomposed form would pass the hunk check. Folding case too is defensive.
     if fold(name) in vetoed:
         return RANGE_BINARY
     spans = lines(name)
