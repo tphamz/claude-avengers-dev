@@ -171,7 +171,8 @@ runner read grafts.
 `approve` runs the same lookup again and blocks with `Anchor ref changed since
 proposal; re-propose` if the ref moved, or with the lookup error if it is gone
 or now symbolic. After approval only the pinned SHA is used. `run` and resume
-never read the ref again.
+never read the ref again. `approve` also recomputes every writer's review
+base, as described under **Review base**.
 
 **Writer start.** A writer worktree must sit exactly at the anchor commit.
 To start anywhere else, set `"start": "<full 40-character SHA>"` on the build
@@ -186,7 +187,13 @@ covers every commit between them. A start behind the anchor gives the start.
 `init` blocks when the two share no history or have more than one merge base
 (criss-cross merges); rebase or pick another anchor. The base stays fixed
 through dependency merges and repairs. It is the `base` of the task result and
-the `review_base` of every writer attempt.
+the `review_base` of every writer attempt. `approve` computes every writer's
+base again, from the pinned anchor commit and the start recorded at `init`, in
+the original history the runner reads. Unless the whole mapping equals the
+signed `review_bases`, it blocks with `Review base changed since proposal;
+re-propose`. A proposal whose bases were computed under another view of
+history, or edited afterwards, therefore cannot be approved, even with a
+matching digest.
 
 **Review range.** The reviewer is told that the authoritative scope is the
 full tree diff from base to candidate, read with the exact command in
@@ -288,17 +295,35 @@ that line lies in a new-side hunk of a zero-context diff of that one regular
 file from the first post-merge head to the candidate. The check uses Git
 plumbing with explicit options and drops `GIT_DIFF_OPTS` and
 `GIT_EXTERNAL_DIFF`, so operator diff config and environment cannot widen a
-hunk. The check follows Git's own classification of the file, attributes
-included: a path Git classifies as binary has no hunks. A finding on such a
-path, including a text file forced binary by an attribute such as `-diff`, is
-never repaired automatically and goes to the operator. Renames are
-not followed: a file the unit renamed counts as wholly
+hunk. Renames are not followed: a file the unit renamed counts as wholly
 changed by the unit, including lines it inherited. The baseline is
 cumulative: a line written in attempt 1 is still local at the review of
 attempt 2. A pure deletion has no new-side line, and a finding without a
 changed line (`line: 0`, a file-level or design finding) cannot be verified.
 Both go to triage. So do `upstream` and `unknown`, missing attempt evidence,
 dependencies that differ between attempts and any Git error during the check.
+
+A path without lines to check is never repaired automatically, and the runner
+looks on both sides. The review side comes first: the review result stores
+`unrepairable`, the sorted inventory paths flagged `binary` or `gitlink` as
+they were sent to the reviewer (`[]` when there are none). A finding on one of
+them goes to triage with `path is binary or a submodule in the review range;
+no line check`, even when the unit's own diff of that file is plain text with
+the named line in it. That happens when the review range is wider than the
+unit, for example a file that is binary at the anchor and was made text by an
+inherited commit. The finding path and the stored paths are compared in their
+Unicode canonical caseless form, the same folding the anchor rule uses, so a
+finding that spells the path in another case or normalisation is vetoed too;
+on a volume that folds those, Git would resolve it to the flagged file. Two
+paths that differ only that way are therefore both vetoed. The unit side
+comes second: when Git prints only a `Binary files ... differ` notice for the
+unit's diff of the file, the reason is `path is binary in the unit diff; no
+line check`. Both follow Git's own classification, attributes included, so a
+text file forced binary by an attribute such as `-diff` is covered. The veto
+runs after the label, path and `commit_paths` checks and before the hunk
+check; the other reasons keep their text. A review result without
+`unrepairable` counts as missing evidence and goes to triage.
+
 One such finding stops the whole report, including its local findings. The
 builder keeps its result and attempt count, no gate is reset, and the review
 fails with `Review findings need operator triage`. `tasks[review].triage` lists
@@ -311,6 +336,28 @@ the mission ends `escalated`. Failed-check repair is unchanged.
 `approve`, `run` and `accept` block and leave the file untouched: inspect or
 recover it, then re-propose the work with `base_ref`. A version 1 mission
 without writers continues to work.
+
+**Review policy.** A proposal with a build or integration records
+`"review_policy": 2`, the revision of the rules above: what a review covers
+and when a finding may go back to the builder. It is part of the proposal
+digest. A state that does not record it keeps the digest it had. `approve`,
+`run` and `accept` block on a version 2 writer mission whose `review_policy`
+is missing or is not exactly this runner's integer, and leave the file
+untouched: `Mission was not proposed under this runner's review policy;
+inspect or recover it, then re-propose from trusted history`. The scheduler
+refuses such a state as well, before it changes anything. `status` always
+works; `pause` and `recover` work on a running mission as before. Missions
+without writers record no policy and are not affected.
+
+Every writer state from an earlier build of the review-coverage change, up to
+and including commit `f382eb8`, is refused this way: proposals, paused
+missions with a repair already scheduled, and verified missions waiting for
+`accept`. Their review bases, inventories and repair decisions were made
+under older rules, so they are not migrated. To
+continue the work, re-propose it: `init` refuses an existing state file, so
+use a new state path, and either reset the writer branch to the anchor or
+declare the commit it now sits on as `start`, which puts everything since the
+anchor into the review.
 
 The single-mission manual gate (`harness.py`) uses the same finding schema.
 It still takes its base from the checkout HEAD at `init`, and its review

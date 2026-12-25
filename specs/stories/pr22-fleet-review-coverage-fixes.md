@@ -51,3 +51,54 @@ Four small functions in `fleet.py`: `review_inventory`, `pin_history`, `require_
 
 ## Status
 - [x] Spec approved by user
+
+## Round 2: re-review findings at f382eb8
+
+### Objective
+Close the external reviewer's two re-review findings: a path the reviewer saw as binary could still be auto-repaired, and version 2 state from earlier builds of this PR could be advanced under the old review policy.
+
+### Scope
+
+**Files to Create/Modify/Delete**
+- `plugins/codex/skills/avengers-mission/scripts/fleet.py` — repair veto, review-policy revision, approval recompute
+- `tests/test_fleet.py` — tests below; four existing tests change (see Engineering Notes)
+- `docs/FLEET.md` — repair veto, compatibility, approval
+- `specs/stories/pr22-fleet-review-coverage-fixes.md` — this section, appended
+
+New commits on `claude/fleet-review-coverage` after `f382eb8`; no amend, no force-push.
+
+### Design & Structure
+No new module. `REVIEW_POLICY` is a second revision axis beside `GRAPH_VERSION`: the graph format is unchanged, so graph files stay valid and the next policy change is one constant. The policy check is one function used by `load_verified` and `schedule()`. `unrepairable` is stored evidence; triage uses the in-memory result and is never re-run from disk.
+
+### Acceptance Criteria
+- [ ] The review result stores `unrepairable`: the sorted inventory paths flagged `binary` or `gitlink` as sent to the reviewer, `[]` when none.
+- [ ] A finding whose path matches an `unrepairable` path under `fold()` (so also in another Unicode normalisation or case) is never auto-repaired; reason `path is binary or a submodule in the review range; no line check`.
+- [ ] A finding on a path whose unit diff is binary is never auto-repaired; reason `path is binary in the unit diff; no line check`. Detection adds no Git call and no `--text`.
+- [ ] The unit hunk check and the all-or-nothing rule are unchanged. The veto runs immediately before the hunk check; other reasons keep their text.
+- [ ] A review result without `unrepairable` escalates through the normal triage path; no task is left `running`.
+- [ ] New writer proposals record `review_policy`, bound into the proposal digest. A state without it keeps its previous digest (frozen test with a golden value from `f2a66c0`).
+- [ ] `approve`, `run` and `accept` refuse a version 2 writer state whose `review_policy` is absent or not the current integer, without rewriting the file. `schedule()` refuses it too. `status` always works; `pause` and `recover` work on a running state. No-writer missions are unaffected. Version 1 keeps its own message.
+- [ ] `approve` recomputes every writer's review base from the pinned anchor commit and the recorded start under the pinned history view, and refuses with `Review base changed since proposal; re-propose` unless the whole mapping equals the signed `review_bases`.
+- [ ] Docs describe the veto (both sides, alias matching), the re-proposal requirement for every earlier build of this PR including `f382eb8` and how to re-propose, and the recompute at approval.
+
+### Tasks
+- [ ] Store `unrepairable`; pass the review result to `triage_review`; veto under `fold()` inside its `try`; unit-side binary detection in `changed_lines` from the `Binary files ` line.
+- [ ] `REVIEW_POLICY`, digest binding, one policy check called from `load_verified` and `schedule()`.
+- [ ] Recompute review bases in `approve`, after the worktree and anchor checks.
+- [ ] Tests, finding 1: stacked-start binary case (one build, triage reason, no `repair-scheduled`, `unrepairable` stored); the same with an accented name and an NFD finding path; reverse case (text at anchor, binary in the inherited start, text in the unit) with the unit-side reason; mixed report with one triage entry; gitlink path; ordinary local finding still repaired; result stripped of `unrepairable` by an executor escalates with `schedule-end` recorded.
+- [ ] Tests, finding 2: old states built with the current runner minus `review_policy`, `inventory` and `unrepairable`, re-digested and signed with the test key; stages × `approve`/`run`/`accept` refused with the policy message and bytes unchanged; old running state: `status`, `pause`, `recover` work; new proposal carries `review_policy` and an altered value fails the digest; frozen version 2 digest; signed base moved to the declared `start` with a rewritten digest refused at `approve`, stage `proposed`; no-writer proposal records no policy and still runs.
+- [ ] Update the four existing tests named below.
+- [ ] Update `docs/FLEET.md`.
+
+### Engineering Notes (Hulk)
+- Exact-string matching of the finding path is bypassable on macOS: Git precomposes an NFD argument and the hunk check passes. Reproduced end to end; `fold()` on both sides closes it. Two paths differing only by case or normalisation are both vetoed.
+- CI checks out at depth 1, so `git show f2a66c0:` is unavailable there; the HMAC binds the state path and a per-HOME key, so static state files cannot be committed. Verified: an `f2a66c0` state equals an `f382eb8` state except for `inventory` in the review result.
+- Frozen golden, from the real `f2a66c0` runner: `{"version": 2, "graph": {**V1_GRAPH, "version": 2, "base_ref": TRUNK}, "base_heads": {"/fixture/alpha": "1"*40}, "anchor": {"ref": TRUNK, "commit": "2"*40}, "review_bases": {"/fixture/alpha": "2"*40}}` digests to `25cdde92f94e63c015da05f4ad87a5270c782de89899411c0ab8b7619ad794b8`.
+- On an old proposed or paused state `pause` and `recover` exit 1 with their own stage messages; only a running state shows them working.
+- Existing tests that change: `test_local_finding_on_a_real_binary_escalates`, `test_local_finding_on_a_text_file_forced_binary_escalates` (reason; helper asserts `changed_lines(...) == []`), `test_triage_needs_stable_attempt_evidence` (direct `triage_review` call), `test_v2_state_pins_anchor_and_review_bases` (digest formula).
+- States from `f382eb8` are refused as well: a repair scheduled by the old triage must not resume.
+- Not verified: Python 3.9, Git 2.50.1, Linux, non-UTF-8 locales, shallow clones, live providers.
+- Out of scope: comparing by Git's resolved path, findings on paths absent from the inventory, accept-time evidence check, paged inventory, failed-check repair attribution, SHA-256, the manual gate in `harness.py`.
+
+### Status
+- [x] Round 2 approved by user

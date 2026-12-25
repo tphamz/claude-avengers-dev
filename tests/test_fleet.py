@@ -26,6 +26,10 @@ TRUNK = "refs/heads/trunk"
 HISTORY_ENV = ("GIT_NO_REPLACE_OBJECTS", "GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE")
 ACCENT = unicodedata.normalize("NFC", "avengers/caf\u00e9")
 ANCHOR_IS_WRITER = "Anchor cannot be a writer branch of this graph"
+RANGE_BINARY = "path is binary or a submodule in the review range; no line check"
+UNIT_BINARY = "path is binary in the unit diff; no line check"
+POLICY_MESSAGE = ("Mission was not proposed under this runner's review policy; inspect or recover it, then "
+                  "re-propose from trusted history")
 ALIAS_MESSAGE = ("Worktree HEAD does not match any listed branch name exactly: HEAD says %s, the ref list has %s. "
                  "Rename the branch or the conflicting ref so that both spell it the same")
 TOO_LARGE = (r"%d changed paths \(limit 500\), (\d+) inventory bytes \(limit %d\), digest [0-9a-f]{64}\. "
@@ -777,8 +781,11 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(state["version"], 2)
         self.assertEqual(state["anchor"], {"ref": TRUNK, "commit": self.trunk()})
         self.assertEqual(state["review_bases"], {path: self.trunk()})
-        self.assertEqual(state["digest"], fleet.digest({k: state[k] for k in ("graph", "base_heads", "anchor", "review_bases")}))
-        self.assertNotEqual(state["digest"], fleet.digest({k: state[k] for k in ("graph", "base_heads")}))
+        self.assertEqual(state["review_policy"], fleet.REVIEW_POLICY)
+        bound = ("graph", "base_heads", "anchor", "review_bases", "review_policy")
+        self.assertEqual(state["digest"], fleet.digest({k: state[k] for k in bound}))
+        for fewer in (bound[:4], bound[:2]):
+            self.assertNotEqual(state["digest"], fleet.digest({k: state[k] for k in fewer}))
         with self.assertRaisesRegex(fleet.GateError, "Anchor cannot be a writer branch"):
             self.state(self.chain("alpha", path), base_ref="refs/heads/avengers/alpha")
         with self.assertRaisesRegex(fleet.GateError, "Anchor must be an existing branch"):
@@ -1153,7 +1160,7 @@ class FleetTests(unittest.TestCase):
         state = self.state(self.chain("alpha", self.worktree("alpha")))
         self.run_scripted(state, {"alpha-review": [local_fail("alpha")]})
         self.assertEqual(state["stage"], "verified")
-        target, review = state["graph"]["tasks"][0], local_fail("alpha")
+        target, review = state["graph"]["tasks"][0], {"review": local_fail("alpha"), "unrepairable": []}
         self.assertEqual(fleet.triage_review(state, target, state["tasks"]["alpha"], review), [])
         for name, edit in {
             "dependencies": lambda rec: rec["writer_attempts"][1].update(dependencies=["f" * 40]),
@@ -2339,12 +2346,14 @@ class FleetTests(unittest.TestCase):
     def binary_finding_escalates(self, state, path, name):
         """A local finding on a changed line of a path Git calls binary is never auto-repaired."""
         triage = self.assert_escalated(state, "alpha-review", "alpha")
-        self.assertEqual(triage, [{"finding": 0, "reason": "line not changed by this unit"}])
+        self.assertEqual(triage, [{"finding": 0, "reason": RANGE_BINARY}])
         self.assertEqual(self.events(state, "repair-scheduled"), [])
         self.assertEqual(state["tasks"]["alpha-check"]["status"], "blocked")
+        self.assertEqual(state["tasks"]["alpha-review"]["result"]["unrepairable"], [name])
         rec = state["tasks"]["alpha"]
-        self.assertEqual(fleet.changed_lines(path, rec["writer_attempts"][0]["post_merge_head"],
-                                             rec["result"]["commit"], name), [])
+        # The unit's own diff of the path is binary too, which the line check reports as such.
+        self.assertIsNone(fleet.changed_lines(path, rec["writer_attempts"][0]["post_merge_head"],
+                                              rec["result"]["commit"], name))
         entry, = fleet.review_inventory(path, self.trunk(), rec["result"]["commit"])[0]
         self.assertEqual((entry["path"], entry["binary"]), (name, True))
 
@@ -2516,5 +2525,335 @@ class FleetTests(unittest.TestCase):
                                 "Rename the branch or the conflicting ref so that both spell it the same")
         # The listed spelling would fail the avengers/ prefix rule, so it is not offered as the fix.
         self.assertNotIn("switch", done.stderr)
+
+    # --- fix round 2: binary and submodule paths veto repair; review policy; bases at approval ---
+
+    def stacked_review(self, name, at_anchor, at_start, reviews):
+        """One unit whose worktree starts one inherited commit past the anchor. The anchor
+        and the inherited commit each give the file these bytes; every build rewrites its
+        line 1 as text. Returns the state, the worktree, the start and the number of builds."""
+        (self.repo / name).write_bytes(at_anchor)
+        self.run_git(self.repo, "add", "--", name); self.run_git(self.repo, "commit", "-qm", "anchor")
+        self.run_git(self.repo, "branch", "-f", "trunk", "HEAD")
+        path = self.worktree("alpha")
+        (Path(path) / name).write_bytes(at_start)
+        self.run_git(path, "add", "--", name); self.run_git(path, "commit", "-qm", "inherited")
+        start = self.run_git(path, "rev-parse", "HEAD")
+        builds = []
+
+        def builder(graph, task, context, log):
+            builds.append(context.get("repair"))
+            (Path(path) / name).write_text("edited %d\nline two\n" % len(builds))
+            (Path(path) / "own.txt").write_text("own %d\n" % len(builds))
+            self.run_git(path, "add", "--", name, "own.txt"); self.run_git(path, "commit", "-qm", "build")
+            return "built"
+
+        tasks = self.chain("alpha", path); tasks[0]["start"] = start
+        state = self.state(tasks)
+        self.assertEqual(state["review_bases"], {path: self.trunk()})
+        self.run_scripted(state, {"alpha-review": list(reviews)}, builder)
+        return state, path, start, len(builds)
+
+    def assert_never_repaired(self, state, builds, triage, unrepairable):
+        """One build, the whole report with the operator, and the evidence the veto used."""
+        self.assertEqual(builds, 1)
+        self.assertEqual(self.assert_escalated(state, "alpha-review", "alpha"), triage)
+        self.assertEqual(self.events(state, "repair-scheduled"), [])
+        self.assertEqual(state["tasks"]["alpha-check"]["status"], "blocked")
+        for snapshot in (state, fleet.load_state(self.state_path)):
+            self.assertEqual(snapshot["tasks"]["alpha-review"]["result"]["unrepairable"], unrepairable)
+
+    def test_path_binary_in_the_review_range_is_never_repaired_from_a_text_unit_diff(self):
+        # Binary at the anchor, text from the inherited start on: the reviewer saw `binary`,
+        # while the unit's own diff of the file is plain text with line 1 changed.
+        state, path, start, builds = self.stacked_review(
+            "data.txt", b"\0\1binary\0\n", b"line one\nline two\n", [failing(finding("data.txt", 1))] * 3)
+        self.assert_never_repaired(state, builds, [{"finding": 0, "reason": RANGE_BINARY}], ["data.txt"])
+        candidate = state["tasks"]["alpha"]["result"]["commit"]
+        entries, _ = fleet.review_inventory(path, self.trunk(), candidate)
+        self.assertEqual([(e["path"], e["binary"]) for e in entries], [("data.txt", True), ("own.txt", False)])
+        # The hunk check alone would have sent the finding back to the builder.
+        self.assertEqual(fleet.changed_lines(path, start, candidate, "data.txt"), [range(1, 2)])
+
+    def test_flagged_path_named_in_another_normalisation_is_never_repaired(self):
+        name = "caf\u00e9.txt"
+        try:
+            carried = can_create(os.fsencode(name))
+        except UnicodeError:
+            carried = False
+        if not carried:
+            self.skipTest("this locale or filesystem does not carry a non-ASCII file name as given")
+        decomposed = unicodedata.normalize("NFD", name)
+        self.assertNotEqual(decomposed, name)
+        # Where the volume folds normalisation, Git resolves the decomposed spelling to the
+        # same file and its hunk check passes; elsewhere it names no file at all.
+        state, _, _, builds = self.stacked_review(
+            name, b"\0\1binary\0\n", b"line one\nline two\n", [failing(finding(decomposed, 1))] * 3)
+        self.assert_never_repaired(state, builds, [{"finding": 0, "reason": RANGE_BINARY}], [name])
+
+    def test_path_binary_only_in_the_unit_diff_is_never_repaired(self):
+        # The reverse: text at the anchor and in the candidate, binary at the inherited start.
+        state, path, start, builds = self.stacked_review(
+            "data.txt", b"line one\nline two\n", b"\0\1binary\0\n", [failing(finding("data.txt", 1))] * 3)
+        self.assert_never_repaired(state, builds, [{"finding": 0, "reason": UNIT_BINARY}], [])
+        self.assertIsNone(fleet.changed_lines(path, start, state["tasks"]["alpha"]["result"]["commit"], "data.txt"))
+
+    def test_one_flagged_path_escalates_a_mixed_report(self):
+        state, _, _, builds = self.stacked_review(
+            "data.txt", b"\0\1binary\0\n", b"line one\nline two\n",
+            [failing(finding("own.txt", 1), finding("data.txt", 1))] * 3)
+        # own.txt line 1 is verifiably local, and is still not repaired on its own.
+        self.assert_never_repaired(state, builds, [{"finding": 1, "reason": RANGE_BINARY}], ["data.txt"])
+        self.assertEqual(self.events(state, "review-escalated")[0]["findings"], 2)
+
+    def test_finding_on_a_submodule_pointer_is_never_repaired(self):
+        path = self.worktree("alpha")
+        builds = []
+
+        def builder(graph, task, context, log):
+            builds.append(context.get("repair"))
+            (Path(path) / "dep").mkdir(exist_ok=True)
+            (Path(path) / "alpha.txt").write_text("alpha %d\n" % len(builds))
+            self.run_git(path, "update-index", "--add", "--cacheinfo", "160000," + self.trunk() + ",dep")
+            self.run_git(path, "add", "--", "alpha.txt"); self.run_git(path, "commit", "-qm", "build")
+            return "built"
+
+        state = self.state(self.chain("alpha", path))
+        self.run_scripted(state, {"alpha-review": [failing(finding("dep", 1))] * 3}, builder)
+        self.assert_never_repaired(state, len(builds), [{"finding": 0, "reason": RANGE_BINARY}], ["dep"])
+
+    def test_ordinary_local_finding_is_still_repaired_when_nothing_is_flagged(self):
+        state = self.state(self.chain("alpha", self.worktree("alpha")))
+        self.run_scripted(state, {"alpha-review": [local_fail("alpha")]})
+        self.assertEqual(state["stage"], "verified", state["tasks"]["alpha-review"])
+        self.assertEqual(state["tasks"]["alpha"]["attempts"], 2)
+        self.assertEqual(self.events(state, "repair-scheduled"), [{"task": "alpha", "attempt": 2}])
+        self.assertEqual(self.events(state, "review-escalated"), [])
+        review = state["tasks"]["alpha-review"]
+        # Stored even when empty, so that "nothing flagged" differs from "no evidence".
+        self.assertEqual([review["history"][0]["result"]["unrepairable"], review["result"]["unrepairable"]], [[], []])
+
+    def test_review_result_without_unrepairable_escalates_and_ends_the_schedule(self):
+        state = self.state(self.chain("alpha", self.worktree("alpha")))
+
+        def stripping(graph, task, context, log):
+            result = fleet.execute_task(graph, task, context, log)
+            if task["kind"] == "review":
+                del result["unrepairable"]
+            return result
+
+        with patch.object(fleet, "agent_call", self.scripted({"alpha-review": [local_fail("alpha")]})):
+            fleet.schedule(state, self.state_path, stripping)
+        triage = self.assert_escalated(state, "alpha-review", "alpha")
+        self.assertEqual(triage, [{"finding": None, "reason": "attribution not verifiable (GateError: review result "
+                                   "has no binary or submodule evidence)"}])
+        self.assertEqual(self.events(state, "schedule-end"), [{"stage": "escalated"}])
+        saved = fleet.load_state(self.state_path)
+        self.assertEqual((saved["stage"], [rec["status"] for rec in saved["tasks"].values()]),
+                         ("escalated", ["passed", "failed", "blocked"]))
+
+    def test_veto_folds_case_and_normalisation_and_keeps_earlier_reasons(self):
+        # No file of these names is needed: a vetoed path never reaches Git.
+        state = self.state(self.chain("alpha", self.worktree("alpha")))
+        self.run_scripted(state, {})
+        self.assertEqual(state["stage"], "verified")
+        target, builder = state["graph"]["tasks"][0], state["tasks"]["alpha"]
+
+        def triage(flagged, *findings, **limits):
+            return fleet.triage_review(state, {**target, **limits}, builder,
+                                       {"review": failing(*findings), "unrepairable": flagged})
+
+        composed = "caf\u00e9.txt"
+        decomposed = unicodedata.normalize("NFD", composed)
+        for named, flagged in (("alpha.txt", "alpha.txt"), ("alpha.txt", "ALPHA.TXT"), ("Alpha.Txt", "alpha.txt"),
+                               (decomposed, composed), (composed, decomposed), (decomposed.upper(), composed)):
+            with self.subTest(named=named, flagged=flagged):
+                self.assertEqual(triage(["other.bin", flagged], finding(named, 1)),
+                                 [{"finding": 0, "reason": RANGE_BINARY}])
+        # Not a prefix match, and an empty list vetoes nothing: line 1 of alpha.txt is the unit's.
+        for flagged in ([], ["other.bin"], ["alpha.txt.orig", "lpha.txt", "dir/alpha.txt"]):
+            with self.subTest(flagged=flagged):
+                self.assertEqual(triage(flagged, finding("alpha.txt", 1)), [])
+        # The veto speaks after the checks that were there before it, and before the hunk check.
+        self.assertEqual(
+            triage(["alpha.txt"], finding("alpha.txt", 1, "upstream"), finding("alpha.txt", 0), finding("alpha.txt", 2)),
+            [{"finding": 0, "reason": "attributed upstream"}, {"finding": 1, "reason": "no changed line named"},
+             {"finding": 2, "reason": RANGE_BINARY}])
+        self.assertEqual(triage(["alpha.txt"], finding("alpha.txt", 1), commit_paths=["other.txt"]),
+                         [{"finding": 0, "reason": "path outside commit_paths"}])
+        self.assertEqual(triage([], finding("alpha.txt", 2)), [{"finding": 0, "reason": "line not changed by this unit"}])
+        # Evidence that is absent or not a list of names is no evidence.
+        for broken in ({"review": local_fail("alpha")}, {"review": local_fail("alpha"), "unrepairable": None},
+                       {"review": local_fail("alpha"), "unrepairable": "alpha.txt"},
+                       {"review": local_fail("alpha"), "unrepairable": [1]}):
+            with self.subTest(broken=broken.get("unrepairable", "absent")):
+                self.assertEqual([t["finding"] for t in fleet.triage_review(state, target, builder, broken)], [None])
+
+    def test_binary_notice_is_read_from_git_not_from_file_content(self):
+        path = self.worktree("alpha")
+        notice = "Binary files a/notes.txt and b/notes.txt differ\n"
+        first = self.commit(path, "notes.txt", notice + "kept\n")
+        second = self.commit(path, "notes.txt", "kept\n")
+        # Content lines carry a "+" or "-" in front, so the text is not taken for Git's notice.
+        self.assertEqual(fleet.changed_lines(path, self.trunk(), first, "notes.txt"), [range(1, 3)])
+        self.assertEqual(fleet.changed_lines(path, first, second, "notes.txt"), [range(0, 0)])
+        (Path(path) / "notes.txt").write_bytes(b"\0\1binary\0\n")
+        self.run_git(path, "add", "--", "notes.txt"); self.run_git(path, "commit", "-qm", "binary")
+        self.assertIsNone(fleet.changed_lines(path, second, self.run_git(path, "rev-parse", "HEAD"), "notes.txt"))
+
+    def as_earlier_build(self, state):
+        """The same mission as an earlier build of this pull request signed it: no review
+        policy, no inventory or unrepairable evidence, and the digest that build computed."""
+        old = copy.deepcopy(state)
+        del old["review_policy"]
+        for rec in old["tasks"].values():
+            for kept in [rec] + rec["history"]:
+                for key in ("inventory", "unrepairable"):
+                    (kept.get("result") or {}).pop(key, None)
+        old["digest"] = fleet.state_digest(old)
+        self.assertEqual(old["digest"], fleet.digest({k: old[k] for k in ("graph", "base_heads", "anchor", "review_bases")}))
+        self.assertNotEqual(old["digest"], state["digest"])
+        fleet.save(self.state_path, old)
+        self.assertNotIn(b"unrepairable", self.state_path.read_bytes())
+        return old
+
+    def earlier_build_mission(self, stage):
+        """A state file in this stage, written by the current runner and then put back to
+        what an earlier build wrote. Each stage has its own worktree and state path."""
+        self.state_path = self.root / (stage + ".json")
+        path = self.worktree(stage)
+        state = self.state(self.chain(stage, path))
+        if stage == "proposed":
+            state["stage"] = "proposed"
+        elif stage == "paused":
+            # Stopped with a repair scheduled, which the triage of that build allowed.
+            with patch.object(fleet, "agent_call", self.scripted({stage + "-review": [local_fail(stage)]})):
+                fleet.schedule(state, self.state_path,
+                               interrupted=lambda: bool(self.events(state, "repair-scheduled")))
+            self.assertEqual((state["tasks"][stage]["status"], "repair" in state["tasks"][stage]), ("pending", True))
+        elif stage == "running":
+            with patch.object(fleet, "agent_call", side_effect=SystemExit("killed")), self.assertRaises(SystemExit):
+                fleet.schedule(state, self.state_path)
+            state = fleet.load_state(self.state_path)
+            self.assertEqual(state["tasks"][stage]["status"], "running")
+        else:
+            self.run_scripted(state, {})
+        self.assertEqual(state["stage"], stage)
+        return self.as_earlier_build(state)
+
+    def test_mission_from_an_earlier_build_is_readable_but_cannot_advance(self):
+        for stage in ("proposed", "paused", "running", "verified"):
+            with self.subTest(stage):
+                old = self.earlier_build_mission(stage)
+                before = self.state_path.read_bytes()
+                status = self.cli("status")
+                self.assertEqual(status.returncode, 0, status.stderr)
+                self.assertEqual((json.loads(status.stdout)["stage"], "review_policy" in json.loads(status.stdout)),
+                                 (stage, False))
+                for action in (["approve", old["digest"]], ["run"], ["accept", old["digest"]]):
+                    done = self.cli(*action)
+                    self.assertEqual(done.returncode, 1, (stage, action, done.stdout))
+                    self.assertIn(POLICY_MESSAGE, done.stderr)
+                    self.assertEqual(self.state_path.read_bytes(), before)
+                if stage == "paused":
+                    # The scheduler itself refuses, before it resumes anything.
+                    with patch.object(fleet, "agent_call") as agent:
+                        with self.assertRaisesRegex(fleet.GateError, re.escape(POLICY_MESSAGE)):
+                            fleet.schedule(old, self.state_path)
+                        agent.assert_not_called()
+                    self.assertEqual((old["stage"], self.events(old, "operator-resumed")), ("paused", []))
+                    self.assertEqual(self.state_path.read_bytes(), before)
+                if stage == "running":
+                    self.assertEqual(self.cli("pause").returncode, 0)
+                    recovered = self.recover_cli()
+                    self.assertEqual(recovered["tasks"][stage]["status"], "blocked")
+                    self.assertEqual(recovered["tasks"][stage]["recovery"]["relation"], "unchanged")
+                    self.assertNotIn("review_policy", recovered)
+                    self.assertEqual(self.cli("status").returncode, 0)
+
+    def test_review_policy_is_recorded_and_bound_into_the_digest(self):
+        done = self.cli("init", self.graph_file(self.chain("alpha", self.worktree("alpha"))))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        state = fleet.load_state(self.state_path)
+        self.assertEqual((state["review_policy"], fleet.REVIEW_POLICY, state["version"]), (2, 2, 2))
+        self.assertEqual(state["digest"], fleet.digest(
+            {k: state[k] for k in ("graph", "base_heads", "anchor", "review_bases", "review_policy")}))
+        proposed = self.state_path.read_bytes()
+        for value in (1, 3):
+            with self.subTest(altered=value):
+                fleet.save(self.state_path, {**state, "review_policy": value})  # validly signed, digest left alone
+                for action in (["status"], ["approve", state["digest"]]):
+                    self.assert_cli_blocked(self.cli(*action), "Wrong or altered graph state", "proposed")
+        # Rewriting the digest as well makes a consistent state of another policy. An older
+        # one, a newer one and anything that is not the integer itself are all refused.
+        for value in (1, 3, 2.0, "2", True, None, [2]):
+            with self.subTest(redigested=repr(value)):
+                other = {**state, "review_policy": value}
+                other["digest"] = fleet.state_digest(other)
+                fleet.save(self.state_path, other)
+                before = self.state_path.read_bytes()
+                self.assertEqual(self.cli("status").returncode, 0)
+                self.assert_cli_blocked(self.cli("approve", other["digest"]), POLICY_MESSAGE, "proposed")
+                self.assertEqual(self.state_path.read_bytes(), before)
+        self.state_path.write_bytes(proposed)
+        self.assertEqual(self.cli("approve", state["digest"]).returncode, 0)
+
+    def test_frozen_v2_state_digest_without_review_policy(self):
+        # Golden value computed by the f2a66c0 runner, which recorded no review policy.
+        state = {"version": 2, "graph": {**self.V1_GRAPH, "version": 2, "base_ref": TRUNK},
+                 "base_heads": {"/fixture/alpha": "1" * 40}, "anchor": {"ref": TRUNK, "commit": "2" * 40},
+                 "review_bases": {"/fixture/alpha": "2" * 40}}
+        golden = "25cdde92f94e63c015da05f4ad87a5270c782de89899411c0ab8b7619ad794b8"
+        self.assertEqual(fleet.state_digest(state), golden)
+        bound = fleet.state_digest({**state, "review_policy": 2})
+        self.assertEqual(bound, "e1fe9472fc719373b3965e5e5301dddb219725ec432a0b8df0641a952a47a046")
+        self.assertNotIn(golden, (bound, fleet.state_digest({**state, "review_policy": None})))
+
+    def test_mission_without_writers_records_no_policy_and_still_runs(self):
+        tasks = [{"id": "smoke", "kind": "check", "objective": "Check", "worktree": str(self.repo),
+                  "argv": [sys.executable, "-c", "print('ok')"]}]
+        for name, extra in (("plain", {"base_ref": None}), ("anchored", {})):
+            with self.subTest(name):
+                self.state_path = self.root / (name + ".json")
+                graph = {**self.root_graph, "tasks": tasks, **extra}
+                if graph["base_ref"] is None:
+                    del graph["base_ref"]
+                (self.root / "graph.json").write_text(json.dumps(graph))
+                done = self.cli("init", str(self.root / "graph.json"))
+                self.assertEqual(done.returncode, 0, done.stderr)
+                state = json.loads(done.stdout)
+                self.assertEqual((state["version"], "review_policy" in state, "anchor" in state), (2, False, name == "anchored"))
+                self.assertEqual(self.cli("approve", state["digest"]).returncode, 0)
+                done = self.cli("run")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(json.loads(done.stdout)["stage"], "verified")
+                self.assertEqual(self.cli("accept", state["digest"]).returncode, 0)
+                self.assertEqual(fleet.load_state(self.state_path)["stage"], "accepted")
+
+    def test_signed_review_base_moved_to_the_start_is_refused_at_approval(self):
+        path = self.worktree("alpha")
+        start = self.commit(path, "inherited.txt", "inherited\n")
+        tasks = self.chain("alpha", path); tasks[0]["start"] = start
+        done = self.cli("init", self.graph_file(tasks))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        proposed = self.state_path.read_bytes()
+        state = fleet.load_state(self.state_path)
+        self.assertEqual((state["base_heads"][path], state["review_bases"]), (start, {path: self.trunk()}))
+        # A base at the start would leave the inherited commit out of every review. Each
+        # state below is consistent: digest rewritten, validly signed, approved by its own digest.
+        for name, bases in {"moved to the start": {path: start},
+                            "an extra entry": {path: self.trunk(), str(self.repo): self.trunk()}}.items():
+            with self.subTest(name):
+                moved = {**state, "review_bases": bases}
+                moved["digest"] = fleet.state_digest(moved)
+                self.assertNotEqual(moved["digest"], state["digest"])
+                fleet.save(self.state_path, moved)
+                before = self.state_path.read_bytes()
+                self.assertEqual(self.cli("status").returncode, 0)
+                self.assert_cli_blocked(self.cli("approve", moved["digest"]),
+                                        "Review base changed since proposal; re-propose", "proposed")
+                self.assertEqual(self.state_path.read_bytes(), before)
+        self.state_path.write_bytes(proposed)
+        self.assertEqual(self.cli("approve", state["digest"]).returncode, 0)
 
 if __name__ == "__main__": unittest.main()

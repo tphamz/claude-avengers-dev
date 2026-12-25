@@ -30,12 +30,20 @@ KINDS = {"research", "build", "review", "check", "integrate"}
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\Z")
 MAX_ROUNDS = 3
 GRAPH_VERSION = 2
+# Revision of the review rules a writer proposal was made under: what a review covers
+# and when a finding may go back to the builder. Bound into the proposal digest.
+REVIEW_POLICY = 2
 WRITERS = ("build", "integrate")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 ANCHOR_SPACES = ("refs/heads/", "refs/remotes/")
 REF_FORBIDDEN = ("..", "~", "^", ":", "?", "*", "[", "\\", "@{")
 HUNK = re.compile(rb"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 LEGACY = "Legacy mission predates review-coverage policy; inspect or recover it, then re-propose with base_ref"
+POLICY = ("Mission was not proposed under this runner's review policy; inspect or recover it, then "
+          "re-propose from trusted history")
+BASES = "Review base changed since proposal; re-propose"
+RANGE_BINARY = "path is binary or a submodule in the review range; no line check"
+UNIT_BINARY = "path is binary in the unit diff; no line check"
 RANGE = "Review range is not a linear ancestry chain"
 ANCHOR = "Anchor must be an existing branch or remote-tracking ref, not a symbolic ref"
 ANCHOR_ROW = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(symref)"
@@ -376,11 +384,38 @@ def trusted_base(repo, anchor, head):
     return bases[0]
 
 
+def require_signed_bases(repo, state):
+    """The signed review bases are still what the pinned anchor commit and each recorded
+    writer start give in the history this process reads. No anchor, no bases to check."""
+    if not state.get("anchor"):
+        return
+    bases = {worktree: trusted_base(repo, state["anchor"]["commit"], state["base_heads"][worktree])
+             for worktree in state["graph"]["writer_branches"]}
+    require(bases == state.get("review_bases", {}), BASES)
+
+
 def state_digest(state):
     if state["version"] == 1:
         return digest({"graph": state["graph"], "base_heads": state["base_heads"]})
-    return digest({"graph": state["graph"], "base_heads": state["base_heads"],
-                   "anchor": state.get("anchor"), "review_bases": state.get("review_bases", {})})
+    bound = {"graph": state["graph"], "base_heads": state["base_heads"],
+             "anchor": state.get("anchor"), "review_bases": state.get("review_bases", {})}
+    # Only when recorded: a proposal made before the policy was recorded keeps its digest.
+    if "review_policy" in state:
+        bound["review_policy"] = state["review_policy"]
+    return digest(bound)
+
+
+def has_writers(graph):
+    return any(t["kind"] in WRITERS for t in graph["tasks"])
+
+
+def require_review_policy(state):
+    """A version 2 writer mission advances only under the review policy it was proposed
+    with. Missions without writers record no policy; version 1 has its own refusal."""
+    if state["version"] == 1 or not has_writers(state["graph"]):
+        return
+    policy = state.get("review_policy")
+    require(type(policy) is int and policy == REVIEW_POLICY, POLICY)
 
 
 def new_state(repo, graph, state_path):
@@ -410,6 +445,8 @@ def new_state(repo, graph, state_path):
                 # Fail early: every review of this unit contains at least the inherited range.
                 review_inventory(repo, base, head)
         state.update(anchor=anchor, review_bases=bases)
+    if writers:
+        state["review_policy"] = REVIEW_POLICY
     state["digest"] = state_digest(state)
     return state
 
@@ -657,6 +694,8 @@ def execute_on_worktree(graph, task, context, log):
         result = {"commit": before, "review": response, "review_schema": REVIEW_SCHEMA_VERSION}
         if evidence:
             result["inventory"] = evidence
+            # As sent to the reviewer. Empty is evidence too: nothing was flagged.
+            result["unrepairable"] = sorted(e["path"] for e in entries if e["binary"] or e["gitlink"])
         return result
     require(nonempty(response), "No research result")
     return {"commit": before, "summary": response}
@@ -784,7 +823,8 @@ def review_inventory(path, base, candidate):
 
 
 def changed_lines(path, baseline, candidate, name):
-    """New-side line ranges of one file. Deletions, binaries and untouched files cover nothing."""
+    """New-side line ranges of one file; None when Git has only a binary diff for it.
+    Deletions and untouched files cover nothing."""
     base = ["git", "-C", str(path), "--literal-pathspecs"]
     # A directory would pool the hunks of every file below it; only a regular file has lines.
     if not subprocess.check_output(base + ["ls-tree", candidate, "--", name], timeout=30).startswith(b"100"):
@@ -796,6 +836,9 @@ def changed_lines(path, baseline, candidate, name):
     ranges = []
     # Newline only: a bare carriage return inside an added line must not start a "line".
     for line in out.split(b"\n"):
+        # Git's own notice, at column 0. A content line starts with "+", "-" or a space.
+        if line.startswith(b"Binary files "):
+            return None
         found = HUNK.match(line)
         if found:
             first, count = int(found.group(1)), int(found.group(2) or 1)
@@ -803,8 +846,9 @@ def changed_lines(path, baseline, candidate, name):
     return ranges
 
 
-def triage_reason(finding, target, lines):
-    """Why a finding cannot go back to the builder; None when it is verifiably local."""
+def triage_reason(finding, target, lines, vetoed):
+    """Why a finding cannot go back to the builder; None when it is verifiably local.
+    vetoed holds the folded review-range paths that have no lines to check."""
     if finding["attribution"] != "local":
         return "attributed " + finding["attribution"]
     name, line = finding["path"], finding["line"]
@@ -813,14 +857,25 @@ def triage_reason(finding, target, lines):
         return "no changed line named"
     if "commit_paths" in target and name not in target["commit_paths"]:
         return "path outside commit_paths"
-    if not any(line in span for span in lines(name)):
+    # Folded: a finding may spell the path in another case or Unicode normalisation, and a
+    # volume that folds those would let Git resolve it to the flagged file all the same.
+    if fold(name) in vetoed:
+        return RANGE_BINARY
+    spans = lines(name)
+    if spans is None:
+        return UNIT_BINARY
+    if not any(line in span for span in spans):
         return "line not changed by this unit"
     return None
 
 
-def triage_review(state, target, builder, review):
-    """Findings the builder may not repair. Any doubt or error escalates; never raises."""
+def triage_review(state, target, builder, result):
+    """Findings of a review result the builder may not repair. Any doubt or error
+    escalates; never raises."""
     try:
+        unrepairable = result.get("unrepairable")
+        require(isinstance(unrepairable, list), "review result has no binary or submodule evidence")
+        vetoed = {fold(name) for name in unrepairable}
         attempts = builder.get("writer_attempts") or []
         require(attempts and attempts[0]["post_merge_head"], "no unit baseline evidence")
         require(all(a["dependencies"] == attempts[0]["dependencies"] for a in attempts),
@@ -833,7 +888,8 @@ def triage_review(state, target, builder, review):
             if name not in cache:
                 cache[name] = changed_lines(target["worktree"], unit["from"], unit["to"], name)
             return cache[name]
-        reasons = [(i, triage_reason(f, target, lines)) for i, f in enumerate(review["findings"])]
+        findings = result["review"]["findings"]
+        reasons = [(i, triage_reason(f, target, lines, vetoed)) for i, f in enumerate(findings)]
         return [{"finding": i, "reason": why} for i, why in reasons if why]
     except Exception as exc:
         return [{"finding": None, "reason": f"attribution not verifiable ({type(exc).__name__}: {exc})"}]
@@ -853,7 +909,7 @@ def finish(state, task, result, error):
         rec["error"] = "Independent review failed" if review_failed else result["test_failure"]
         builder = records[task["target"]]
         target = next(t for t in graph["tasks"] if t["id"] == task["target"])
-        triage = triage_review(state, target, builder, result["review"]) if review_failed and target["kind"] == "build" else []
+        triage = triage_review(state, target, builder, result) if review_failed and target["kind"] == "build" else []
         if triage:
             # Even one unverified finding stops the loop: a builder must not edit
             # outside its own changed lines, nor repair half a report.
@@ -974,6 +1030,7 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
     # Before any state change: a blocked run stays approved or paused, pause file
     # included, and runs once the cause is removed.
     refuse_redirection(redirected)
+    require_review_policy(state)
     require_original_history(state["repo"])
     if state["stage"] == "paused":
         pause_path(path).unlink(missing_ok=True)
@@ -1052,15 +1109,17 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
 
 
 def load_verified(path, repo, command):
-    """Version 1 stays readable and recoverable; its writers can no longer advance."""
+    """Version 1 and other review policies stay readable and recoverable; their writers
+    can no longer advance."""
     state = load_state(path)
     require(state.get("version") in (1, GRAPH_VERSION), "Unsupported state version; re-propose as version 2")
     require(state["repo"] == str(repo) and state["digest"] == state_digest(state), "Wrong or altered graph state")
     # Checked here so the scheduler loop never meets a writer without a review base.
     require(state["version"] == 1 or set(state["graph"]["writer_branches"]) <= set(state.get("review_bases", {})),
             "Review base missing for writer worktree")
-    if state["version"] == 1 and command in ("approve", "run", "accept"):
-        require(all(t["kind"] not in WRITERS for t in state["graph"]["tasks"]), LEGACY)
+    if command in ("approve", "run", "accept"):
+        require(state["version"] != 1 or not has_writers(state["graph"]), LEGACY)
+        require_review_policy(state)
     return state
 
 
@@ -1114,6 +1173,7 @@ def main():
                     # Last resolution of the ref. Run and resume use the pinned commit only.
                     require(not state.get("anchor") or resolve_anchor(repo, state["graph"]) == state["anchor"],
                             "Anchor ref changed since proposal; re-propose")
+                    require_signed_bases(repo, state)
                     state["stage"] = "approved"; event(state, "operator-approved")
                 elif args.command == "run":
                     run_interactively(state, path)
