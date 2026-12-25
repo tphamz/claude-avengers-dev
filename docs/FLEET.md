@@ -34,6 +34,52 @@ The public digest identifies the proposal. Both runners also authenticate the fu
 
 Only fleet execution takes the host lock. Separate missions can prepare and approve while another runs. Ctrl-C stops new dispatch and drains active tasks like a pause. After a crash, reconcile unknown effects before using `recover`. A conflicting merge is aborted and the task fails. Prior successful merges remain on the dedicated branch for inspection.
 
+### Writer checkpoints and recovery
+
+For every build or integration attempt, the scheduler appends a record to
+`tasks[task_id].writer_attempts` before dispatch. It keeps these records through
+repairs. They belong to the authenticated state snapshot and leave the graph
+and its approval digest unchanged.
+
+| Field | Meaning |
+| --- | --- |
+| `attempt`, `branch` | One-based logical attempt number and approved writer branch |
+| `expected_head` | Required HEAD before the first step, including the prior candidate on repair |
+| `review_base` | Original review start for this chain, unchanged by merges and repairs |
+| `dependencies` | Ordered, deduplicated commit SHAs from verified prerequisite checks |
+| `merges` | Ordered completed steps. Each stores `dependency`, resulting `head` and `already_included` for a no-op |
+| `post_merge_head` | Required builder start after all steps. Initially null when merges remain, otherwise `expected_head` |
+
+The first attempt's post-merge start gives the baseline for cumulative builder
+edits across repairs. Preserve the full review range separately. A merge
+checkpoint alone never counts as a passed task.
+
+Each dependency step retains its own timeout. The scheduler saves the result
+before submitting the next step, keeping the same worktree, slots and resource
+leases. A failed save stops further dispatch. Work already in flight can still
+finish. Pause and Ctrl-C stop new admissions. **An admitted writer can still
+start its builder during the drain.** The next review or repair waits for resume.
+
+After an interruption, confirm all related processes and external jobs have
+stopped before running `recover`. For each task interrupted in a writer worktree, inspect
+`tasks[task_id].recovery`. The runner samples `head`, `parents`, `branch`,
+`dirty` and `merge_in_progress` without cleaning or switching the checkout.
+For a build or integration with attempt evidence, `checkpoint` is the last
+saved merge HEAD or the original expected HEAD. For a review or check, it
+is the target's completed candidate commit. Recovery records the observation
+on the interrupted task and preserves the target's result. Inspect `branch_changed` independently of
+`relation` (`unchanged`, `unverified-descendant`, `diverged` or `unknown`).
+Missing legacy evidence or a failed inspection can leave fields absent.
+Inspection failures include an `error`.
+
+Git can move HEAD before the next snapshot reaches disk. An unverified
+descendant could be a merge or builder output. An unchanged HEAD cannot rule
+out other effects. Recovery blocks unfinished tasks and escalates the mission
+without replay. Preserve the affected worktree for inspection. **Use a fresh
+worktree at a trusted commit for a new graph.** This version still takes the
+writer's current HEAD as the review base, so blindly reusing that checkout
+can exclude unreviewed changes from the next review.
+
 ## Shared E2E resources
 
 Default capacities: `e2e`, `docker`, `database`, `gpu`, `test-stack` = 1. The runner automatically adds a composite `test-stack` lease when any of `e2e`, `docker`, or `database` is requested, so differently labeled jobs cannot overlap on the shared stack by default. Change that capacity only for demonstrably independent infrastructure. Declare every resource a test command actually needs, e.g. `{"e2e":1,"docker":1,"database":1}`. The scheduler reserves all requested resources together and frees them after the command returns. Other teams may implement/review while waiting; no waiting worker holds an agent slot. Prefer a pre-existing reusable development-only Compose database and one exclusive integration stack. The operator supplies a trusted argv wrapper which deploys the exact worktree commit, checks readiness, resets isolated test data, runs relevant E2E checks, and cleans up on success/failure; there is no generic Compose provisioning or database reset implementation. Never point at production data. Use separate test namespaces and no shared mutable volume unless the exclusive lease and cleanup contract are verified. Agent subprocesses must not perform unregistered heavy jobs; the runner cannot enforce arbitrary process/GPU usage or jobs started outside its control. A timed-out subprocess is terminated by process group, but escaped children and external jobs require reconciliation.

@@ -365,6 +365,30 @@ def commit_edits(graph, task, before, response, log):
           "--", *files], path, task["timeout"], log.with_suffix(".commit.log"))
 
 
+def merge_step(graph, task, expected, commit, index, log):
+    """Apply one verified prerequisite. Only the scheduler writes mission state."""
+    path = Path(task["worktree"])
+    check_branch(graph, path)
+    require(clean_head(path) == expected, "Worktree changed before dependency merge")
+    included = ancestor(path, commit, expected)
+    if not included:
+        merge_head = Path(git(path, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
+        require(not merge_head.exists(), "Worktree already has an unfinished merge")
+        try:
+            call(["git", "merge", "--no-ff", "--no-edit", commit], path, task["timeout"],
+                 log.with_suffix(f".merge-{index}.log"))
+        except BaseException:
+            if merge_head.exists():
+                call(["git", "merge", "--abort"], path, 30, log.with_suffix(f".abort-{index}.log"))
+                require(clean_head(path) == expected, "Merge cleanup requires manual reconciliation")
+            raise
+    check_branch(graph, path)
+    head = clean_head(path)
+    require(ancestor(path, commit, head) and ancestor(path, expected, head),
+            "Merge lost dependency or prior history")
+    return {"dependency": commit, "head": head, "already_included": included}
+
+
 def execute_task(graph, task, context, log):
     path = Path(task["worktree"])
     check_branch(graph, path)
@@ -378,29 +402,10 @@ def execute_on_worktree(graph, task, context, log):
     before = clean_head(path)
     require(before == context["expected_head"], "Worktree changed outside scheduler; stop")
     if kind in ("build", "integrate"):
-        # A logical dependency is not enough: its verified code must actually be
-        # present in the consumer checkout. Use only exact, checked commit SHAs.
-        for index, commit in enumerate(context.get("merge_commits", [])):
-            if not ancestor(path, commit, clean_head(path)):
-                merge_head = Path(git(path, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
-                require(not merge_head.exists(), "Worktree already has an unfinished merge")
-                previous = clean_head(path)
-                try:
-                    call(["git", "merge", "--no-ff", "--no-edit", commit], path, task["timeout"],
-                         log.with_suffix(f".merge-{index}.log"))
-                except BaseException:
-                    if merge_head.exists():
-                        call(["git", "merge", "--abort"], path, 30,
-                             log.with_suffix(f".abort-{index}.log"))
-                        require(clean_head(path) == previous, "Merge cleanup requires manual reconciliation")
-                    raise
-        merged = clean_head(path)
-        require(all(ancestor(path, c, merged) for c in context.get("merge_commits", [])),
+        require(all(ancestor(path, c, before) for c in context.get("merge_commits", [])),
                 "Missing verified dependency commit")
         if kind == "integrate":
-            return {"base": context["chain_base"], "commit": merged}
-        before = merged
-        context = {**context, "expected_head": merged}
+            return {"base": context["chain_base"], "commit": before}
     if kind == "check":
         try:
             call(task["argv"], path, task["timeout"], log)
@@ -511,6 +516,70 @@ def run_interactively(state, path):
         signal.signal(signal.SIGINT, previous)
 
 
+def begin_writer_attempt(graph, task, rec, context):
+    attempts = rec.setdefault("writer_attempts", [])
+    deps = context["merge_commits"]
+    attempts.append({
+        "attempt": rec["attempts"], "branch": graph["writer_branches"][task["worktree"]],
+        "expected_head": context["expected_head"], "review_base": context["chain_base"],
+        "dependencies": deps, "merges": [],
+        "post_merge_head": None if deps else context["expected_head"],
+    })
+
+
+def observe_writer(state, task):
+    """Compare the checkout with the last saved checkpoint without modifying Git."""
+    path = Path(task["worktree"])
+    attempts = state["tasks"][task["id"]].get("writer_attempts", [])
+    checkpoint = None
+    if "target" in task:
+        # Reviews and checks start at the completed candidate, after builder edits.
+        checkpoint = state["tasks"][task["target"]]["result"]["commit"]
+    elif attempts:
+        last = attempts[-1]
+        checkpoint = last["merges"][-1]["head"] if last["merges"] else last["expected_head"]
+    observed = {"relation": "unknown"}
+    try:
+        require(path.is_dir(), "Writer worktree unavailable")
+        require(Path(git(path, "rev-parse", "--show-toplevel")).resolve() == path,
+                "Worktree root changed")
+        head = git(path, "rev-parse", "--verify", "HEAD")
+        observed["head"] = head
+        observed["parents"] = git(path, "show", "-s", "--format=%P", head).split()
+        observed["branch"] = git(path, "branch", "--show-current") or None
+        observed["dirty"] = bool(git(path, "--no-optional-locks", "status", "--porcelain",
+                                     "--untracked-files=normal"))
+        merge_head = git(path, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")
+        observed["merge_in_progress"] = Path(merge_head).exists()
+        if checkpoint is not None:
+            observed["checkpoint"] = checkpoint
+            observed["branch_changed"] = observed["branch"] != state["graph"]["writer_branches"][str(path)]
+            if head == checkpoint:
+                observed["relation"] = "unchanged"
+            else:
+                # Git distinguishes non-ancestry (1) from inspection errors (>1).
+                probe = subprocess.run(["git", "-C", str(path), "merge-base", "--is-ancestor",
+                                        checkpoint, head], timeout=30, capture_output=True)
+                require(probe.returncode in (0, 1), "Cannot compare checkpoint with HEAD")
+                observed["relation"] = "diverged" if probe.returncode else "unverified-descendant"
+    except (GateError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        observed["error"] = str(exc)
+    return observed
+
+
+def recover(state):
+    require(state["stage"] == "running", "No interrupted run")
+    for task in state["graph"]["tasks"]:
+        rec = state["tasks"][task["id"]]
+        if rec["status"] == "running" and task["worktree"] in state["graph"]["writer_branches"]:
+            rec["recovery"] = observe_writer(state, task)
+        if rec["status"] in ("running", "pending"):
+            rec["status"] = "blocked"
+            rec["error"] = "Interrupted; reconcile before creating next graph"
+    state["stage"] = "escalated"
+    event(state, "operator-recovery")
+
+
 def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
     def pause_requested():
         return interrupted() or pause_path(path).exists()
@@ -524,11 +593,28 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
     graph = state["graph"]
     logdir = path.parent / (path.name + ".logs"); logdir.mkdir(mode=0o700, exist_ok=True)
     active = {}
+
+    def submit_next(task, context):
+        # A continuation keeps its original admission even while draining a pause.
+        rec = state["tasks"][task["id"]]
+        log = Path(rec["log"])
+        step = None
+        if task["kind"] in ("build", "integrate"):
+            attempt = rec["writer_attempts"][-1]
+            index = len(attempt["merges"])
+            if index < len(attempt["dependencies"]):
+                step = attempt["dependencies"][index]
+        if step is None:
+            future = pool.submit(executor, graph, task, context, log)
+        else:
+            future = pool.submit(merge_step, graph, task, context["expected_head"], step, index, log)
+        active[future] = (task, context, step)
+
     with ThreadPoolExecutor(max_workers=graph["limits"]["total"]) as pool:
         while True:
             waiting = {}
             pausing = pause_requested()
-            candidates = [] if pausing else ready_tasks(graph, state, list(active.values()), waiting)
+            candidates = [] if pausing else ready_tasks(graph, state, [entry[0] for entry in active.values()], waiting)
             for t in candidates:
                 if pause_requested():
                     break
@@ -538,8 +624,10 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
                 log = logdir / f"{t['id']}-{rec['attempts']}.log"
                 rec["log"] = str(log)
                 event(state, "dispatch", task=t["id"], provider=provider(graph, t), resources=t["resources"])
+                if t["kind"] in ("build", "integrate"):
+                    begin_writer_attempt(graph, t, rec, context)
                 save(path, state)  # persist reservation before launching process
-                active[pool.submit(executor, graph, t, context, log)] = t
+                submit_next(t, context)
                 state["peak_concurrency"] = max(state["peak_concurrency"], len(active))
             state["waiting"] = waiting
             state["pause_requested"] = pause_requested()
@@ -547,11 +635,20 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
             if not active: break
             done, _ = wait(active, return_when=FIRST_COMPLETED, timeout=0.5)
             for future in done:
-                t = active.pop(future)
+                t, context, step = active.pop(future)
                 try:
                     result, error = future.result(), None
                 except Exception as exc:
                     result, error = None, f"{type(exc).__name__}: {exc}"
+                if step is not None and error is None:
+                    attempt = state["tasks"][t["id"]]["writer_attempts"][-1]
+                    attempt["merges"].append(result)
+                    if len(attempt["merges"]) == len(attempt["dependencies"]):
+                        attempt["post_merge_head"] = result["head"]
+                    # A failed save must escape before any further dispatch.
+                    save(path, state)
+                    submit_next(t, {**context, "expected_head": result["head"]})
+                    continue
                 finish(state, t, result, error); save(path, state)
     if pause_requested() and any(r["status"] == "pending" for r in state["tasks"].values()):
         state["stage"] = "paused"
@@ -609,13 +706,7 @@ def main():
                 elif args.command == "run":
                     run_interactively(state, path)
                 elif args.command == "recover":
-                    require(state["stage"] == "running", "No interrupted run")
-                    # Operator must first confirm all provider/test processes and external jobs stopped.
-                    # Never re-dispatch unknown effects; preserve completed evidence for a new graph.
-                    for rec in state["tasks"].values():
-                        if rec["status"] in ("running", "pending"):
-                            rec["status"] = "blocked"; rec["error"] = "Interrupted; reconcile before creating next graph"
-                    state["stage"] = "escalated"; event(state, "operator-recovery")
+                    recover(state)
                 elif args.command == "accept":
                     require(state["stage"] == "verified" and args.digest == state["digest"], "Graph not verified or digest mismatch")
                     for task in state["graph"]["tasks"]:
