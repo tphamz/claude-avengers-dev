@@ -18,7 +18,9 @@ harness = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(harness)
 
 PASS = {'verdict': 'PASS', 'summary': 'No findings', 'findings': []}
-FAIL = {'verdict': 'FAIL', 'summary': 'Defect', 'findings': [{'severity': 'critical', 'location': 'app.txt:1', 'description': 'incorrect'}]}
+OLD_FINDING = {'severity': 'critical', 'location': 'app.txt:1', 'description': 'incorrect'}
+FINDING = {**OLD_FINDING, 'attribution': 'local', 'path': 'app.txt', 'line': 1}
+FAIL = {'verdict': 'FAIL', 'summary': 'Defect', 'findings': [FINDING]}
 
 
 class GateTest(unittest.TestCase):
@@ -144,6 +146,55 @@ class GateTest(unittest.TestCase):
         with self.assertRaises(harness.GateError):
             harness.validate_review(dict(FAIL, findings=[]))
         harness.validate_review(PASS)
+        harness.validate_review(FAIL)
+
+    def test_findings_require_attribution_path_and_line(self):
+        for label in ('local', 'upstream', 'unknown'):
+            harness.validate_review(dict(FAIL, findings=[{**FINDING, 'attribution': label, 'path': '', 'line': 0}]))
+        partial = {k: v for k, v in FINDING.items() if k != 'path'}
+        for bad in (OLD_FINDING, partial, {**FINDING, 'extra': 1}, {**FINDING, 'attribution': 'mine'},
+                    {**FINDING, 'attribution': None}, {**FINDING, 'path': None}, {**FINDING, 'path': 3},
+                    {**FINDING, 'line': -1}, {**FINDING, 'line': '1'}, {**FINDING, 'line': 1.0},
+                    {**FINDING, 'line': True}, {**FINDING, 'line': None}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(harness.GateError, 'Invalid finding'):
+                harness.validate_review(dict(FAIL, findings=[bad]))
+        item = harness.REVIEW_SCHEMA['properties']['findings']['items']
+        self.assertEqual(sorted(item['required']), sorted(item['properties']))
+        self.assertEqual(sorted(item['required']), sorted(FINDING))
+        self.assertFalse(item['additionalProperties'])
+        self.assertNotIn('minimum', json.dumps(harness.REVIEW_SCHEMA))
+
+    def fake_codex(self, answer, seen):
+        original = subprocess.run
+
+        def run(argv, **kwargs):
+            if argv[0] != 'codex':
+                return original(argv, **kwargs)
+            seen.update(prompt=kwargs['input'], schema=json.loads(Path(argv[argv.index('--output-schema') + 1]).read_text()))
+            Path(argv[argv.index('--output-last-message') + 1]).write_text(json.dumps(answer))
+            return subprocess.CompletedProcess(argv, 0)
+        return mock.patch.object(harness.subprocess, 'run', side_effect=run)
+
+    def test_manual_gate_records_schema_version(self):
+        self.approve(); self.candidate()
+        seen = {}
+        with self.fake_codex(FAIL, seen):
+            self.run_gate('review')
+        review = self.state()['review']
+        self.assertEqual(review, {'commit': self.state()['candidate'], 'schema': 2, **FAIL})
+        self.assertEqual(self.state()['version'], 1)
+        self.assertEqual(seen['schema'], harness.REVIEW_SCHEMA)
+        self.assertTrue({'attribution', 'path', 'line'} <= set(seen['schema']['properties']['findings']['items']['required']))
+        for phrase in ('`local`', '`upstream`', '`unknown`', 'candidate version'):
+            self.assertIn(phrase, seen['prompt'])
+
+    def test_manual_gate_rejects_old_shape_review(self):
+        self.approve(); self.candidate()
+        with self.fake_codex(dict(FAIL, findings=[OLD_FINDING]), {}):
+            with self.assertRaisesRegex(harness.GateError, 'Review failed closed'):
+                self.run_gate('review')
+        self.assertEqual(self.state()['stage'], 'needs-fix')
+        self.assertIsNone(self.state()['review'])
 
 
 if __name__ == '__main__':

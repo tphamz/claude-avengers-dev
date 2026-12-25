@@ -15,7 +15,24 @@ def unit(name, deps=()):
 
 class PlannerTests(unittest.TestCase):
     def plan(self, units, **kw):
-        return {'id': 'test', 'objective': 'Build feature', 'acceptance': ['All pass'], 'units': units, **kw}
+        return {'id': 'test', 'objective': 'Build feature', 'acceptance': ['All pass'],
+                'base_ref': 'refs/heads/main', 'units': units, **kw}
+
+    def test_anchor_version_and_start_pass_through(self):
+        integration = {'objective': 'Combine', 'acceptance': ['Combined suite passes'], 'worktree': '/tmp/integration',
+                       'check_argv': ['pytest'], 'start': 'b' * 40}
+        graph = compile_plan(self.plan([dict(unit('api'), start='a' * 40), unit('ui')], version=2,
+                                       base_ref='refs/remotes/origin/main', integration=integration))
+        self.assertEqual((graph['version'], graph['base_ref']), (2, 'refs/remotes/origin/main'))
+        starts = {t['id']: t['start'] for t in graph['tasks'] if 'start' in t}
+        self.assertEqual(starts, {'api': 'a' * 40, 'integration': 'b' * 40})
+        self.assertEqual(graph, normalize(graph))
+        plan = self.plan([unit('api')])
+        del plan['base_ref']
+        for bad in (plan, self.plan([unit('api')], version=1), self.plan([unit('api')], base_ref='main'),
+                    self.plan([dict(unit('api'), start='HEAD')])):
+            with self.assertRaises(GateError):
+                compile_plan(bad)
 
     def test_commit_paths_are_explicit_and_relative(self):
         for paths in ([], ["../outside"], ["/absolute"], [".git/config"], ["a", "a"]):
