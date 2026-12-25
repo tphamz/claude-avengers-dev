@@ -101,18 +101,59 @@ unreviewed. Any local commit or reset can move a local branch. A
 remote-tracking ref moves on fetch, on push and on `git update-ref`, and it
 excludes unpushed work, including unpushed work you meant to build on. `init`
 refuses an anchor whose name matches a writer branch of the same graph,
-compared case-folded. An `avengers/` writer branch from another graph is
-accepted; whether its history was ever reviewed rests on operator trust alone.
+compared with case and Unicode normalisation folded (NFD, casefold, NFD).
+An `avengers/` writer branch from another graph is accepted; whether its
+history was ever reviewed rests on operator trust alone.
+
+**Writer branch identity.** At `init` and `approve`, each writer worktree's
+`git symbolic-ref HEAD` must equal, byte for byte, a name that
+`git for-each-ref refs/heads/` lists. On a volume that folds case or Unicode
+normalisation, HEAD can name an existing branch under another spelling, and
+every later name check would follow that spelling. The runner blocks and asks
+for the listed name. The folded anchor comparison above is still needed: the
+exact rule alone does not close the class, because a packed ref and a loose
+ref can both be listed under two spellings that one volume treats as the same
+branch.
+
+**Original history.** Replace refs (`git replace`, including `--graft`) and
+a grafts file change what a commit ID means: the parents and content Git
+reads for it. The runner sets `GIT_NO_REPLACE_OBJECTS=1` and
+`GIT_GRAFT_FILE=/dev/null` and unsets `GIT_REPLACE_REF_BASE` for itself and
+for everything it launches: its own Git calls, both provider CLIs and the
+approved check commands, which therefore run under the same pin. It also
+refuses to work while any ref exists under `refs/replace/`, or while
+`info/grafts` in the common Git directory has a line that is neither blank
+nor a `#` comment. That check runs at `init`, at `approve`, when `run` starts
+or resumes, before each review, and again after the reviewer returns, before
+its verdict counts. A blocked `run` writes nothing: the mission stays
+`approved` or `paused`, pause file included, and runs once the cause is
+removed. A review blocked this way fails without a verdict and the mission
+ends `escalated`. To remove them:
+
+```bash
+git replace -d $(git replace -l)   # every replace ref
+rm "$(git rev-parse --path-format=absolute --git-common-dir)/info/grafts"
+```
+
+History-rewriting tools can leave replace refs behind, for example
+`git filter-repo` and `git replace --convert-graft-file`. `init`, `approve`
+and `run` also refuse an inherited `GIT_REPLACE_REF_BASE`, and a
+`GIT_GRAFT_FILE` other than `/dev/null`: unset them first. `status`, `pause`
+and `recover` are never refused. SHA-256 repositories are not supported:
+`init` refuses any object format other than SHA-1.
 
 Limits: the guarantee rests on the local Git object store and refs. Anyone
-who can write to the shared Git directory can defeat it without changing
-anything the operator approves. Replace refs (`git replace`, including
-`--graft`) and `.git/info/grafts` change what `git merge-base` and the
-reviewer's `git diff` see, and the runner does not disable replace objects;
-this was reproduced during review. The same access could move the anchor ref
-itself. The writer-branch comparison does not cover Unicode normalisation
-aliases: a non-ASCII writer branch whose worktree HEAD spells the name
-differently from the listed ref is not recognised as the anchor.
+who can write to the shared Git directory can still defeat it, for example by
+moving the anchor ref before the proposal, or by adding a replace ref after
+one check and removing it before the next. Whether the two variables reach
+Git inside each provider CLI's own sandbox is **not verified by a live run**.
+The diff command prescribed to the reviewer passes `--no-replace-objects`
+itself and compares two commit IDs directly, so it does not depend on that.
+Under the pin, Git 2.44 and 2.50 print a deprecation hint about `info/grafts`
+on stderr from most commands, because `/dev/null` is a readable grafts file.
+The hint is harmless and also lands in provider and check logs. Do not follow
+its advice to convert grafts into replace refs; the runner refuses those too.
+`git config advice.graftFileDeprecated false` silences it.
 
 `approve` runs the same lookup again and blocks with `Anchor ref changed since
 proposal; re-propose` if the ref moved, or with the lookup error if it is gone
@@ -135,7 +176,16 @@ through dependency merges and repairs. It is the `base` of the task result and
 the `review_base` of every writer attempt.
 
 **Review range.** The reviewer is told that the authoritative scope is the
-full tree diff `git diff <base> <candidate>`. Every change in it is in scope,
+full tree diff from base to candidate, read with the exact command in
+`review_range.command`:
+
+```bash
+git --no-replace-objects diff --no-ext-diff --no-textconv --ignore-submodules=none --no-renames --no-relative <base> <candidate> --
+```
+
+Plain `git diff` is not used: a textconv filter, an external diff driver,
+`diff.ignoreSubmodules`, `ignore = all` in `.gitmodules`, `diff.relative` or
+a replace ref can each hide a real change from it. Every change is in scope,
 including commits this unit did not write and branches a builder merged in.
 A reviewer may therefore fail a unit for inherited changes. That is intended:
 a stacked or unverified start buys a wider review. The context also carries
@@ -148,6 +198,42 @@ passed their own gate in this graph. Before the reviewer starts, the runner
 checks that the segments chain from base to candidate along Git ancestry.
 A version 2 review without a range, or a writer without a stored review base,
 is blocked instead of falling back to the writer's HEAD.
+
+**Review inventory.** Before the reviewer is called, the runner itself lists
+every path that differs between base and candidate with
+`git diff-tree -r -z --raw --no-renames --ignore-submodules=none --no-ext-diff --no-textconv <base> <candidate>`
+and adds the list to the context as `review_range.inventory`
+(`{"format": 1, "entries": [...]}`). Each entry has `path`, `status`,
+`old_mode`, `new_mode`, the full object IDs `old` and `new`, `gitlink` (either
+mode is `160000`, a submodule pointer) and `binary` (from `--numstat`: Git has
+no text patch for it). The inventory is the scope, so a gitlink or binary
+entry is in scope although the diff prints little or nothing for it. Paths are
+untrusted data. A path that is not valid UTF-8 is listed with those bytes as
+`\udcXX` escapes, which map back to the original bytes. If the raw and the
+numstat listing do not name the same paths, the review is blocked.
+
+Two limits apply: 500 entries and 131072 bytes. The bytes are measured on the
+compact JSON form of the entries (sorted keys, no spaces), which is the same
+string the provider request contains. Bytes bind first for long paths: 500
+entries fit only while paths average under about 68 ASCII bytes. Over either
+limit the review is blocked before the reviewer is called; a review is never
+run, or passed, on a truncated list. The error names the count, the size and a
+digest and says to split the change or choose a closer anchor. When the list
+is already over a limit before the binary flags are computed, that size and
+digest describe the list without them. The review task fails with no verdict,
+no repair is scheduled and the mission ends `escalated`. `init` runs the same
+listing over each writer's inherited range (review base to writer start) and
+refuses a proposal that is over a limit before any work starts. An
+integration review covers the union of the units it merges, so a mission
+whose builds together exceed a limit cannot verify in this version, even when
+every unit passes its own review. Paged or out-of-band delivery is not
+implemented.
+
+A stored review result carries `inventory` with `format`, `base`,
+`candidate`, `delivery` (`"inline"`), `total`, `included`, `bytes` and
+`digest` (SHA-256 of that compact form); `included` equals `total` in this
+version. This evidence shows what the runner sent to the provider, not what
+the model read.
 
 **Review schema 2.** Each finding has `severity`, `location`, `description`,
 `attribution` (`local`, `upstream` or `unknown`), `path` (repo-relative file,
@@ -185,8 +271,9 @@ recover it, then re-propose the work with `base_ref`. A version 1 mission
 without writers continues to work.
 
 The single-mission manual gate (`harness.py`) uses the same finding schema.
-It still takes its base from the checkout HEAD at `init`; anchoring it is out
-of scope here.
+It still takes its base from the checkout HEAD at `init`, and its review
+prompt still names plain `git diff`; anchoring it and giving it the inventory
+are out of scope here.
 
 ## Shared E2E resources
 
