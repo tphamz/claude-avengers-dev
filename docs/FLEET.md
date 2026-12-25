@@ -205,8 +205,9 @@ committed `.gitattributes`, in `.git/info/attributes` or in
 `core.attributesFile`; `diff.<driver>.binary`; a low `core.bigFileThreshold`).
 The command then prints only `Binary files ... differ`. `--text` is
 deliberately not added, because it would dump real binaries into the
-reviewer's context. The inventory covers this case instead, as described
-below. Every change is in scope,
+reviewer's context. The inventory covers this case instead: the reviewer
+checks the size of each side first and reads only text of a reasonable size,
+as described below. Every change is in scope,
 including commits this unit did not write and branches a builder merged in.
 A reviewer may therefore fail a unit for inherited changes. That is intended:
 a stacked or unverified start buys a wider review. The context also carries
@@ -231,10 +232,16 @@ inventory is the scope, so a gitlink or binary entry is in scope although the
 diff prints little or nothing for it. `binary` is Git's local classification,
 not a fact about the file: the attributes and config named above can force it
 onto a text file. The reviewer is therefore told never to skip a `binary`
-entry and to read both sides by object ID, with
-`git --no-replace-objects cat-file blob <new>` and `<old>` (an all-zero ID
-means the file is absent on that side), and to treat a moved `gitlink` as a
-change to review. Because the flag depends on local attributes and config, so
+entry. It takes the `old` and `new` IDs from the entry (an all-zero ID means
+the file is absent on that side) and checks each size with
+`git --no-replace-objects cat-file -s <id>`. It reads a side in full with
+`git --no-replace-objects cat-file blob <id>` only when that side is text of a
+reasonable size. Otherwise it must still account for the entry in its review:
+what changed, with the old and new size and ID. One entry can be both
+`binary` and `gitlink`, when a file is replaced by a submodule or the reverse.
+A side whose mode is `160000` is a submodule commit, not a blob, and is not
+read with `cat-file`; a moved `gitlink` is itself a change to review. Because
+the flag depends on local attributes and config, so
 does the inventory digest: the same two commits can give different digests on
 two machines. Paths are
 untrusted data. A path that is not valid UTF-8 is listed with those bytes as
@@ -281,8 +288,10 @@ that line lies in a new-side hunk of a zero-context diff of that one regular
 file from the first post-merge head to the candidate. The check uses Git
 plumbing with explicit options and drops `GIT_DIFF_OPTS` and
 `GIT_EXTERNAL_DIFF`, so operator diff config and environment cannot widen a
-hunk. It passes `--text`, so an attribute such as `-diff` cannot turn a unit's
-changed lines into none and send a valid local finding to triage. Renames are
+hunk. The check follows Git's own classification of the file, attributes
+included: a path Git classifies as binary has no hunks. A finding on such a
+path, including a text file forced binary by an attribute such as `-diff`, is
+never repaired automatically and goes to the operator. Renames are
 not followed: a file the unit renamed counts as wholly
 changed by the unit, including lines it inherited. The baseline is
 cumulative: a line written in attempt 1 is still local at the review of

@@ -25,7 +25,7 @@ Four small functions in `fleet.py`: `review_inventory`, `pin_history`, `require_
 - [ ] `init`, `approve`, `run` and `accept` refuse an inherited `GIT_REPLACE_REF_BASE`, or a `GIT_GRAFT_FILE` other than the runner's own value or a bare `os.devnull`.
 - [ ] `require_original_history` refuses any `refs/replace/` ref or a non-blank, non-comment `<git-common-dir>/info/grafts` (read directly, never via `--git-path`) at `init`, `approve`, `schedule()` entry before any state mutation, before each review, after the reviewer returns, and at `accept`. `status`, `pause` and `recover` are not refused.
 - [ ] `accept` is refused under an inherited redirection, a replace ref or a grafts entry, and leaves the mission `verified`.
-- [ ] The reviewer is told that `binary` is Git's local classification and to read every `binary` entry by object ID; the runner's own changed-line check passes `--text`.
+- [ ] The reviewer is told that `binary` is Git's local classification, never to skip a `binary` entry, to check each side's size by object ID and read it in full only when it is text of a reasonable size, and that a side whose mode is `160000` is a submodule commit, not a blob. A finding on a path Git classifies as binary, including a text file forced binary by attributes, is never auto-repaired and goes to operator triage.
 - [ ] A run blocked at `schedule()` entry leaves the stage `approved` or `paused` and runs once the cause is removed.
 - [ ] Each writer HEAD must equal, byte for byte, a name listed under `refs/heads/`, at `init` and `approve`; `same_branch` (NFD, casefold, NFD) is the anchor comparison. Each rule has its own message.
 - [ ] A non-SHA-1 repository is refused at `init` before `normalize()` with "SHA-256 repositories are not supported".
