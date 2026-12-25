@@ -61,11 +61,13 @@ finish. Pause and Ctrl-C stop new admissions. **An admitted writer can still
 start its builder during the drain.** The next review or repair waits for resume.
 
 After an interruption, confirm all related processes and external jobs have
-stopped before running `recover`. For each running writer, inspect
+stopped before running `recover`. For each task interrupted in a writer worktree, inspect
 `tasks[task_id].recovery`. The runner samples `head`, `parents`, `branch`,
 `dirty` and `merge_in_progress` without cleaning or switching the checkout.
-When attempt evidence exists, `checkpoint` is the last saved merge HEAD or
-the original expected HEAD. Inspect `branch_changed` independently of
+For a build or integration with attempt evidence, `checkpoint` is the last
+saved merge HEAD or the original expected HEAD. For a review or check, it
+is the target's completed candidate commit. Recovery records the observation
+on the interrupted task and preserves the target's result. Inspect `branch_changed` independently of
 `relation` (`unchanged`, `unverified-descendant`, `diverged` or `unknown`).
 Missing legacy evidence or a failed inspection can leave fields absent.
 Inspection failures include an `error`.

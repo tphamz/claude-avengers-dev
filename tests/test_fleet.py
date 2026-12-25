@@ -79,6 +79,59 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(saved["stage"], "escalated")
         return saved
 
+    def test_recovery_observes_interrupted_review_and_check(self):
+        for kind in ("review", "check"):
+            with self.subTest(kind=kind):
+                name = "writer-" + kind
+                path = self.worktree(name)
+                state = self.state(self.chain(name, path))
+
+                def interrupt(graph, task, context, log):
+                    if task["kind"] == kind:
+                        self.run_git(path, "commit", "--allow-empty", "-qm", "stray")
+                        raise SystemExit("interrupted gate")
+                    return fleet.execute_task(graph, task, context, log)
+
+                with patch.object(fleet, "agent_call", self.fake_agent), self.assertRaises(SystemExit):
+                    fleet.schedule(state, self.state_path, executor=interrupt)
+                stray = self.run_git(path, "rev-parse", "HEAD")
+                saved = self.recover_cli()
+                writer = saved["tasks"][name]
+                candidate = writer["result"]["commit"]
+                gate = saved["tasks"][name + "-" + kind]
+                self.assertEqual(writer["status"], "passed")
+                self.assertEqual(gate["status"], "blocked")
+                evidence = gate["recovery"]
+                self.assertEqual(evidence["checkpoint"], candidate)
+                self.assertEqual(evidence["parents"], [candidate])
+                self.assertEqual(evidence["relation"], "unverified-descendant")
+                self.assertFalse(evidence["branch_changed"])
+                self.assertEqual(evidence["head"], stray)
+                self.assertEqual(self.run_git(path, "rev-parse", "HEAD"), stray)
+
+    def test_head_move_between_merge_steps_blocks_second_merge(self):
+        state = self.multi_merge()
+        original = fleet.save
+        path = self.root / "consumer"
+        moved = []
+
+        def move_after_checkpoint(file, snapshot):
+            original(file, snapshot)
+            attempts = snapshot["tasks"]["consumer"].get("writer_attempts")
+            if not moved and attempts and len(attempts[-1]["merges"]) == 1:
+                self.run_git(path, "commit", "--allow-empty", "-qm", "external change")
+                moved.append(self.run_git(path, "rev-parse", "HEAD"))
+
+        with patch.object(fleet, "save", move_after_checkpoint), patch.object(fleet, "agent_call", self.fake_agent):
+            fleet.schedule(state, self.state_path)
+        rec = state["tasks"]["consumer"]
+        self.assertEqual(rec["status"], "failed")
+        self.assertIn("Worktree changed before dependency merge", rec["error"])
+        self.assertEqual(len(rec["writer_attempts"][0]["merges"]), 1)
+        self.assertEqual(moved, [self.run_git(path, "rev-parse", "HEAD")])
+        self.assertFalse((path / "beta.txt").exists())
+        self.assertFalse((path / "consumer.txt").exists())
+
     def test_recover_orphan_after_commit_before_finish(self):
         path = self.worktree("alpha")
         state = self.state(self.chain("alpha", path))

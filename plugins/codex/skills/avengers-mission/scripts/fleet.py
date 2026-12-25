@@ -527,10 +527,17 @@ def begin_writer_attempt(graph, task, rec, context):
     })
 
 
-def observe_writer(task, rec):
+def observe_writer(state, task):
     """Compare the checkout with the last saved checkpoint without modifying Git."""
     path = Path(task["worktree"])
-    attempts = rec.get("writer_attempts", [])
+    attempts = state["tasks"][task["id"]].get("writer_attempts", [])
+    checkpoint = None
+    if "target" in task:
+        # Reviews and checks start at the completed candidate, after builder edits.
+        checkpoint = state["tasks"][task["target"]]["result"]["commit"]
+    elif attempts:
+        last = attempts[-1]
+        checkpoint = last["merges"][-1]["head"] if last["merges"] else last["expected_head"]
     observed = {"relation": "unknown"}
     try:
         require(path.is_dir(), "Writer worktree unavailable")
@@ -544,11 +551,9 @@ def observe_writer(task, rec):
                                      "--untracked-files=normal"))
         merge_head = git(path, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")
         observed["merge_in_progress"] = Path(merge_head).exists()
-        if attempts:
-            last = attempts[-1]
-            checkpoint = last["merges"][-1]["head"] if last["merges"] else last["expected_head"]
+        if checkpoint is not None:
             observed["checkpoint"] = checkpoint
-            observed["branch_changed"] = observed["branch"] != last["branch"]
+            observed["branch_changed"] = observed["branch"] != state["graph"]["writer_branches"][str(path)]
             if head == checkpoint:
                 observed["relation"] = "unchanged"
             else:
@@ -566,8 +571,8 @@ def recover(state):
     require(state["stage"] == "running", "No interrupted run")
     for task in state["graph"]["tasks"]:
         rec = state["tasks"][task["id"]]
-        if rec["status"] == "running" and task["kind"] in ("build", "integrate"):
-            rec["recovery"] = observe_writer(task, rec)
+        if rec["status"] == "running" and task["worktree"] in state["graph"]["writer_branches"]:
+            rec["recovery"] = observe_writer(state, task)
         if rec["status"] in ("running", "pending"):
             rec["status"] = "blocked"
             rec["error"] = "Interrupted; reconcile before creating next graph"
