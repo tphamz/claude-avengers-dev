@@ -1323,9 +1323,14 @@ class FleetTests(unittest.TestCase):
         self.run_git(self.repo, "update-ref", "refs/remotes/origin/tree", self.run_git(self.repo, "rev-parse", trunk + "^{tree}"))
         described = "refs/heads/release-g" + orphan[:12]
         # Each of these names a commit to revision parsing, without being that ref.
-        for name in (described, "refs/remotes/origin/main", "refs/heads/release", "refs/heads/stable"):
-            self.assertIsNotNone(self.revision(name), name)
-        self.assertEqual(self.revision(described), orphan)
+        # The ref lookup rules behind them (refs/heads/<name>, refs/tags/<name>,
+        # symbolic refs) are the same in every Git.
+        for name, commit in (("refs/remotes/origin/main", trunk), ("refs/heads/release", orphan),
+                             ("refs/heads/stable", orphan)):
+            self.assertEqual(self.revision(name), commit, name)
+        # Older Git reads this as describe output and finds the orphan; newer Git
+        # wants a commit count before -g and finds nothing. Blocked below either way.
+        self.assertIn(self.revision(described), (None, orphan))
         blocked = (described, "refs/heads/AVENGERS/alpha", "refs/heads/Trunk", "refs/remotes/origin/main",
                    "refs/heads/release", "refs/heads/stable", "refs/remotes/origin/tree", "refs/heads/avengers",
                    "refs/heads/missing")
