@@ -21,9 +21,11 @@ Four small functions in `fleet.py`: `review_inventory`, `pin_history`, `require_
 - [ ] An inherited range (review base to writer start) over a limit is refused at `init`.
 - [ ] The prescribed command is `git --no-replace-objects diff --no-ext-diff --no-textconv --ignore-submodules=none --no-renames --no-relative <base> <candidate> --`.
 - [ ] The review result stores `inventory = {format, base, candidate, delivery, total, included, bytes, digest}` with `included == total`.
-- [ ] `pin_history()` sets `GIT_NO_REPLACE_OBJECTS=1`, `GIT_GRAFT_FILE=os.devnull` and drops `GIT_REPLACE_REF_BASE`, at the top of `main()` and `schedule()`.
-- [ ] `init`, `approve` and `run` refuse an inherited `GIT_REPLACE_REF_BASE` or non-default `GIT_GRAFT_FILE`.
-- [ ] `require_original_history` refuses any `refs/replace/` ref or a non-blank, non-comment `<git-common-dir>/info/grafts` (read directly, never via `--git-path`) at `init`, `approve`, `schedule()` entry before any state mutation, before each review, and after the reviewer returns. `status`, `pause` and `recover` are not refused.
+- [ ] `pin_history()` sets `GIT_NO_REPLACE_OBJECTS=1`, `GIT_GRAFT_FILE=os.devnull + "/grafts"` (a path that cannot exist, so Git prints no grafts hint) and drops `GIT_REPLACE_REF_BASE`, at the top of `main()` and `schedule()`.
+- [ ] `init`, `approve`, `run` and `accept` refuse an inherited `GIT_REPLACE_REF_BASE`, or a `GIT_GRAFT_FILE` other than the runner's own value or a bare `os.devnull`.
+- [ ] `require_original_history` refuses any `refs/replace/` ref or a non-blank, non-comment `<git-common-dir>/info/grafts` (read directly, never via `--git-path`) at `init`, `approve`, `schedule()` entry before any state mutation, before each review, after the reviewer returns, and at `accept`. `status`, `pause` and `recover` are not refused.
+- [ ] `accept` is refused under an inherited redirection, a replace ref or a grafts entry, and leaves the mission `verified`.
+- [ ] The reviewer is told that `binary` is Git's local classification and to read every `binary` entry by object ID; the runner's own changed-line check passes `--text`.
 - [ ] A run blocked at `schedule()` entry leaves the stage `approved` or `paused` and runs once the cause is removed.
 - [ ] Each writer HEAD must equal, byte for byte, a name listed under `refs/heads/`, at `init` and `approve`; `same_branch` (NFD, casefold, NFD) is the anchor comparison. Each rule has its own message.
 - [ ] A non-SHA-1 repository is refused at `init` before `normalize()` with "SHA-256 repositories are not supported".
@@ -42,7 +44,7 @@ Four small functions in `fleet.py`: `review_inventory`, `pin_history`, `require_
 
 ## Engineering Notes (Hulk)
 - `diff.ignoreSubmodules` and textconv do not affect `diff-tree`; only the `.gitmodules` case exercises the runner-side flag.
-- `--git-path info/grafts` returns `/dev/null` under the pin.
+- `--git-path info/grafts` returns the pinned path under the pin, not the real file.
 - The exact-ref rule alone does not close the alias class: a packed and a loose spelling can both be listed. `same_branch` is required.
 - Not verified: Git 2.31 and 2.39.5, live providers, prompt size at the limit, Linux and case-sensitive volumes.
 - Out of scope: paged inventory delivery, failed-check repair attribution, SHA-256 support, the manual gate in `harness.py` (its review prompt still names plain `git diff`).

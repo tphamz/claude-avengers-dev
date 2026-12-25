@@ -109,8 +109,15 @@ history was ever reviewed rests on operator trust alone.
 `git symbolic-ref HEAD` must equal, byte for byte, a name that
 `git for-each-ref refs/heads/` lists. On a volume that folds case or Unicode
 normalisation, HEAD can name an existing branch under another spelling, and
-every later name check would follow that spelling. The runner blocks and asks
-for the listed name. The folded anchor comparison above is still needed: the
+every later name check would follow that spelling. The runner blocks, shows
+both spellings and asks for the branch or the conflicting ref to be renamed so
+that they match. A HEAD that resembles no listed branch at all, such as one
+that points outside `refs/heads/`, is refused by the same rule and told to
+switch to a listed branch.
+The runner does not suggest switching to the listed spelling: an
+existing `Avengers/` directory can make a new `avengers/alpha` branch appear
+as `Avengers/alpha`, which the `avengers/` prefix rule would refuse next. The
+folded anchor comparison above is still needed: the
 exact rule alone does not close the class, because a packed ref and a loose
 ref can both be listed under two spellings that one volume treats as the same
 branch.
@@ -118,29 +125,35 @@ branch.
 **Original history.** Replace refs (`git replace`, including `--graft`) and
 a grafts file change what a commit ID means: the parents and content Git
 reads for it. The runner sets `GIT_NO_REPLACE_OBJECTS=1` and
-`GIT_GRAFT_FILE=/dev/null` and unsets `GIT_REPLACE_REF_BASE` for itself and
-for everything it launches: its own Git calls, both provider CLIs and the
-approved check commands, which therefore run under the same pin. It also
-refuses to work while any ref exists under `refs/replace/`, or while
-`info/grafts` in the common Git directory has a line that is neither blank
-nor a `#` comment. That check runs at `init`, at `approve`, when `run` starts
-or resumes, before each review, and again after the reviewer returns, before
-its verdict counts. A blocked `run` writes nothing: the mission stays
+`GIT_GRAFT_FILE=/dev/null/grafts` (a path that can never exist, so Git reads
+no grafts) and unsets `GIT_REPLACE_REF_BASE` for itself and for everything it
+launches: its own Git calls, both provider CLIs and the approved check
+commands, which therefore run under the same pin. It also refuses to work
+while any ref exists under `refs/replace/`, or while `info/grafts` in the
+common Git directory has a line that is neither blank nor a `#` comment. That
+check runs at `init`, at `approve`, when `run` starts or resumes, before each
+review, again after the reviewer returns and before its verdict counts, and
+at `accept`. A blocked `run` leaves the state unchanged: the mission stays
 `approved` or `paused`, pause file included, and runs once the cause is
 removed. A review blocked this way fails without a verdict and the mission
-ends `escalated`. To remove them:
+ends `escalated`. The error names the cause that was found and its remedy.
+The two are separate, and the first command fails when there is no replace
+ref to delete:
 
 ```bash
-git replace -d $(git replace -l)   # every replace ref
+# Replace refs exist:
+git replace -d $(git replace -l)
+# A grafts file has entries:
 rm "$(git rev-parse --path-format=absolute --git-common-dir)/info/grafts"
 ```
 
 History-rewriting tools can leave replace refs behind, for example
-`git filter-repo` and `git replace --convert-graft-file`. `init`, `approve`
-and `run` also refuse an inherited `GIT_REPLACE_REF_BASE`, and a
-`GIT_GRAFT_FILE` other than `/dev/null`: unset them first. `status`, `pause`
-and `recover` are never refused. SHA-256 repositories are not supported:
-`init` refuses any object format other than SHA-1.
+`git filter-repo` and `git replace --convert-graft-file`. `init`, `approve`,
+`run` and `accept` also refuse an inherited `GIT_REPLACE_REF_BASE`, and a
+`GIT_GRAFT_FILE` other than the runner's own value or a bare `/dev/null`:
+unset them first. `status`, `pause` and `recover` are never refused. SHA-256
+repositories are not supported: `init` refuses any object format other than
+SHA-1.
 
 Limits: the guarantee rests on the local Git object store and refs. Anyone
 who can write to the shared Git directory can still defeat it, for example by
@@ -149,11 +162,11 @@ one check and removing it before the next. Whether the two variables reach
 Git inside each provider CLI's own sandbox is **not verified by a live run**.
 The diff command prescribed to the reviewer passes `--no-replace-objects`
 itself and compares two commit IDs directly, so it does not depend on that.
-Under the pin, Git 2.44 and 2.50 print a deprecation hint about `info/grafts`
-on stderr from most commands, because `/dev/null` is a readable grafts file.
-The hint is harmless and also lands in provider and check logs. Do not follow
-its advice to convert grafts into replace refs; the runner refuses those too.
-`git config advice.graftFileDeprecated false` silences it.
+Git prints a deprecation hint whenever a grafts file is readable, which is
+why the pin is not `/dev/null` itself. That the pinned path is silent was
+verified on Git 2.44.0 and 2.50.1 only. A version that warned about it would
+add noise to stderr and to provider and check logs; it would not make the
+runner read grafts.
 
 `approve` runs the same lookup again and blocks with `Anchor ref changed since
 proposal; re-propose` if the ref moved, or with the lookup error if it is gone
@@ -185,7 +198,15 @@ git --no-replace-objects diff --no-ext-diff --no-textconv --ignore-submodules=no
 
 Plain `git diff` is not used: a textconv filter, an external diff driver,
 `diff.ignoreSubmodules`, `ignore = all` in `.gitmodules`, `diff.relative` or
-a replace ref can each hide a real change from it. Every change is in scope,
+a replace ref can each hide a real change from it. One thing can still hide
+*content* from the prescribed command, though never the path: attributes and
+config that make Git treat a text file as binary (`-diff` or `binary` in a
+committed `.gitattributes`, in `.git/info/attributes` or in
+`core.attributesFile`; `diff.<driver>.binary`; a low `core.bigFileThreshold`).
+The command then prints only `Binary files ... differ`. `--text` is
+deliberately not added, because it would dump real binaries into the
+reviewer's context. The inventory covers this case instead, as described
+below. Every change is in scope,
 including commits this unit did not write and branches a builder merged in.
 A reviewer may therefore fail a unit for inherited changes. That is intended:
 a stacked or unverified start buys a wider review. The context also carries
@@ -205,9 +226,17 @@ every path that differs between base and candidate with
 and adds the list to the context as `review_range.inventory`
 (`{"format": 1, "entries": [...]}`). Each entry has `path`, `status`,
 `old_mode`, `new_mode`, the full object IDs `old` and `new`, `gitlink` (either
-mode is `160000`, a submodule pointer) and `binary` (from `--numstat`: Git has
-no text patch for it). The inventory is the scope, so a gitlink or binary
-entry is in scope although the diff prints little or nothing for it. Paths are
+mode is `160000`, a submodule pointer) and `binary` (from `--numstat`). The
+inventory is the scope, so a gitlink or binary entry is in scope although the
+diff prints little or nothing for it. `binary` is Git's local classification,
+not a fact about the file: the attributes and config named above can force it
+onto a text file. The reviewer is therefore told never to skip a `binary`
+entry and to read both sides by object ID, with
+`git --no-replace-objects cat-file blob <new>` and `<old>` (an all-zero ID
+means the file is absent on that side), and to treat a moved `gitlink` as a
+change to review. Because the flag depends on local attributes and config, so
+does the inventory digest: the same two commits can give different digests on
+two machines. Paths are
 untrusted data. A path that is not valid UTF-8 is listed with those bytes as
 `\udcXX` escapes, which map back to the original bytes. If the raw and the
 numstat listing do not name the same paths, the review is blocked.
@@ -218,7 +247,9 @@ string the provider request contains. Bytes bind first for long paths: 500
 entries fit only while paths average under about 68 ASCII bytes. Over either
 limit the review is blocked before the reviewer is called; a review is never
 run, or passed, on a truncated list. The error names the count, the size and a
-digest and says to split the change or choose a closer anchor. When the list
+digest and says to split the change or choose a closer anchor. A Git listing
+that does not finish within 30 seconds blocks the review with the same
+advice. When the list
 is already over a limit before the binary flags are computed, that size and
 digest describe the list without them. The review task fails with no verdict,
 no repair is scheduled and the mission ends `escalated`. `init` runs the same
@@ -250,7 +281,9 @@ that line lies in a new-side hunk of a zero-context diff of that one regular
 file from the first post-merge head to the candidate. The check uses Git
 plumbing with explicit options and drops `GIT_DIFF_OPTS` and
 `GIT_EXTERNAL_DIFF`, so operator diff config and environment cannot widen a
-hunk. Renames are not followed: a file the unit renamed counts as wholly
+hunk. It passes `--text`, so an attribute such as `-diff` cannot turn a unit's
+changed lines into none and send a valid local finding to triage. Renames are
+not followed: a file the unit renamed counts as wholly
 changed by the unit, including lines it inherited. The baseline is
 cumulative: a line written in attempt 1 is still local at the review of
 attempt 2. A pure deletion has no new-side line, and a finding without a
