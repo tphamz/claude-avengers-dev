@@ -17,7 +17,7 @@ def compile_plan(plan):
     """
     require(isinstance(plan, dict), "Plan must be an object")
     allowed = {"id", "objective", "acceptance", "mode", "workflow", "threat", "assembly",
-               "agents", "routing", "limits", "resources", "max_rounds", "units", "integration",
+               "agents", "routing", "limits", "resources", "max_rounds", "warning_retries", "units", "integration",
                "version", "base_ref"}
     require(set(plan) <= allowed, "Unknown plan field")
     units = plan.get("units")

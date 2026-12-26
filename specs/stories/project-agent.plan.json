@@ -1,0 +1,91 @@
+{
+  "version": 2,
+  "id": "alpha-audit-gate",
+  "base_ref": "refs/heads/codex/alpha-audit-plan",
+  "objective": "Issue #23: read-only source coverage then mandatory audit gate for manual dry planning. Only A1 and A2 of specs/stories/project-agent.md revision 2.",
+  "acceptance": [
+    "A1 and A2 meet revision 2. Every declared input accounted for. Only complete evidence may produce a manual dry graph. No authority, edits to assessed files, migration or factory.",
+    "Independent full candidate reviews and all direct checks plus integrated regression suite pass."
+  ],
+  "workflow": "graph",
+  "mode": "hybrid",
+  "routing": {
+    "thor": "codex",
+    "captain": "claude"
+  },
+  "limits": {
+    "total": 1,
+    "builders": 1,
+    "reviewers": 1,
+    "codex": 1,
+    "claude": 1
+  },
+  "threat": "ultron",
+  "max_rounds": 2,
+  "units": [
+    {
+      "id": "audit",
+      "objective": "Implement A1 only. Reuse inventory and supervision as hints. Add independent physical-line checker and coverage tests. Read specs/stories/project-agent.md revision 2. Offline synthetic tests and public instructions only. No live project, installs, network, credential access or new dependencies.",
+      "acceptance": [
+        "Revision 2 A1 clauses 1\u20136. All statuses and known omissions, exact line coverage and independent tamper checks.",
+        "All twelve public instruction files readable, credentials still refused, private markers absent. No edits.",
+        "Reviewer probe ten additional synthetic cases for coverage and privacy. Unclassified preserved language is acceptable."
+      ],
+      "worktree": "/ABSOLUTE/av3-gate-audit",
+      "depends_on": [],
+      "check_argv": [
+        "python3",
+        "tests/test_project_inventory.py",
+        "-v"
+      ],
+      "commit_paths": [
+        "plugins/codex/skills/avengers-project/scripts/inventory.py",
+        "plugins/codex/skills/avengers-project/scripts/supervision.py",
+        "plugins/codex/skills/avengers-project/scripts/audit_check.py",
+        "tests/test_project_inventory.py"
+      ],
+      "timeout": 1200
+    },
+    {
+      "id": "roadmap",
+      "objective": "Implement A2 only on the merged A1 checker. Require a fresh complete audit and separate preferred supervision from actual authority. Adapt tests to the new contract. Read specs/stories/project-agent.md revision 2. Offline synthetic tests and public instructions only. No live project, installs, network, credential access or new dependencies.",
+      "acceptance": [
+        "Revision 2 A2. Fail closed on missing, mismatched, stale or incomplete audit even outside objective inputs. Verify current evidence independently.",
+        "Positive manual-only control for every preference. All effective checkpoints retained. No dispatch or privilege elevation.",
+        "Preserve prior defensive coverage and dependency behavior except explicitly superseded semantics."
+      ],
+      "worktree": "/ABSOLUTE/av3-gate-roadmap",
+      "depends_on": [
+        "audit"
+      ],
+      "check_argv": [
+        "python3",
+        "tests/test_project_roadmap.py",
+        "-v"
+      ],
+      "commit_paths": [
+        "plugins/codex/skills/avengers-project/scripts/roadmap.py",
+        "tests/test_project_roadmap.py"
+      ],
+      "timeout": 1200
+    }
+  ],
+  "integration": {
+    "objective": "Integrate both checked units. Verify revision 2 A1 and A2 together. No factory.",
+    "acceptance": [
+      "A1 and A2 meet revision 2. Every declared input accounted for. Only complete evidence may produce a manual dry graph. No authority, edits to assessed files, migration or factory.",
+      "Independent full candidate reviews and all direct checks plus integrated regression suite pass."
+    ],
+    "worktree": "/ABSOLUTE/av3-gate-integration",
+    "check_argv": [
+      "python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests",
+      "-v"
+    ],
+    "timeout": 1200
+  }
+}

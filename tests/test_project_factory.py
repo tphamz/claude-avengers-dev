@@ -1,0 +1,150 @@
+"""Offline CLI checks in the full checkout and a standalone companion copy."""
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = Path("skills/avengers-project/scripts/project.py")
+PLUGIN = ROOT / "plugins/codex"
+
+
+class FactoryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.root = self.base / "project"
+        self.root.mkdir()
+        self.script = PLUGIN / SCRIPT
+        self.output = self.base / "private"
+        self.request = self.base / "request.json"
+        self.source = self.root / "AGENTS.md"
+        raw = b"Private marker XYZZY.\r\nAsk before each task."
+        self.source.write_bytes(raw)
+        self.obj = dict(id="demo", title="Make a sample", requires=[], priority=1,
+                        inputs={"rules": hashlib.sha256(raw).hexdigest()},
+                        acceptance=["Sample verified"], status="pending")
+        self.obj["package"] = dict(
+            id="demo", objective=self.obj["title"], acceptance=self.obj["acceptance"],
+            base_ref="refs/heads/main", units=[dict(
+                id="sample", objective=self.obj["title"], acceptance=self.obj["acceptance"],
+                worktree=str(self.base / "future"), check_argv=["never-execute"])])
+        self.data = dict(version=1, id="studio", objectives=[self.obj],
+                         sources=[dict(id="rules", kind="workflow", path="AGENTS.md")],
+                         supervision=dict(mode="autonomous", milestones=[]))
+
+    def invoke(self, action, *extra, ok=True, raw=None):
+        self.request.write_text(json.dumps(self.data) if raw is None else raw)
+        result = subprocess.run([sys.executable, "-I", "-B", str(self.script), action,
+                                 str(self.root), str(self.request), *map(str, extra)],
+                                cwd=self.root, input="", capture_output=True, text=True, timeout=15)
+        self.assertNotIn("XYZZY", result.stderr + result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+        if not ok:
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, "")
+            return result.stderr
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def init(self, output, mode="autonomous", **kwargs):
+        return self.invoke("init", output, "--mode", mode, **kwargs)
+
+    def test_provider_layouts_and_privacy(self):
+        wrapper = (ROOT / "skills/avengers-project/SKILL.md").read_text()
+        self.assertIn("${CLAUDE_PLUGIN_ROOT}/plugins/codex/" + str(SCRIPT), wrapper)
+        copy = self.base / "standalone"
+        shutil.copytree(PLUGIN, copy)
+        self.assertIn("scripts/project.py", (copy / SCRIPT.parent.parent / "SKILL.md").read_text())
+        before = self.source.read_bytes()
+        baseline = self.invoke("plan")
+        self.assertEqual(baseline["selected"], "demo")
+        for index, script in enumerate((PLUGIN / SCRIPT, copy / SCRIPT)):
+            self.script = script
+            output = self.base / str(index)
+            self.assertEqual(self.invoke("plan"), baseline)
+            self.assertEqual(self.init(output), baseline)
+            self.assertEqual({p.name for p in output.iterdir()},
+                             {"inventory.json", "AGENT.md", "roadmap.json"})
+            self.assertFalse(output.stat().st_mode & 0o077)
+            for f in output.iterdir():
+                self.assertFalse(f.stat().st_mode & 0o077)
+                self.assertNotIn("XYZZY", f.read_text())
+            self.assertEqual(json.loads((output / "roadmap.json").read_text()), baseline)
+            self.assertIn("studio", (output / "AGENT.md").read_text())
+            self.assertEqual(self.invoke("assess"), json.loads((output / "inventory.json").read_text()))
+        self.assertEqual(self.source.read_bytes(), before)
+        self.assertEqual(list(self.root.iterdir()), [self.source])
+
+    def test_preference_requires_owner_choice(self):
+        self.invoke("init", self.output, ok=False)
+        self.init(self.output, "human-in-the-loop", ok=False)
+        self.assertFalse(self.output.exists())
+        for mode in ("human-in-the-loop", "milestone", "autonomous"):
+            self.data["supervision"] = dict(mode=mode, milestones=["demo"] if mode == "milestone" else [])
+            policy = self.init(self.base / mode, mode)["supervision"]
+            self.assertEqual(policy["requested_mode"], mode)
+            self.assertEqual(policy["effective_mode"], "human-in-the-loop")
+            self.assertFalse(policy["execution_authorized"])
+
+    def test_existing_and_symlinked_outputs_blocked(self):
+        self.init(self.output)
+        existing = self.output / "AGENT.md"
+        existing.write_text("preserve")
+        alias = self.base / "alias"
+        alias.symlink_to(self.root)
+        for output in (self.output, alias, alias / "new", self.root / "inside", self.base / "missing/new"):
+            self.init(output, ok=False)
+        self.assertEqual(existing.read_text(), "preserve")
+        self.assertEqual(list(self.root.iterdir()), [self.source])
+
+    def test_gaps_and_partial_projects(self):
+        self.source.write_text("**@./hidden.md**")
+        self.assertIsNone(self.invoke("plan")["graph"])
+        self.init(self.output, ok=False)
+        self.source.unlink()
+        self.assertTrue(self.invoke("assess")["issues"])
+        self.data.update(sources=[], objectives=[])
+        self.assertIsNone(self.invoke("plan")["selected"])
+        self.init(self.output, ok=False)
+        self.assertFalse(self.output.exists())
+
+    def test_invalid_request_is_private(self):
+        for text in ('{"version":1,"version":2}', '[]', '{"bad":"XYZZY"', '{"pwd":"XYZZY"}'):
+            self.invoke("plan", ok=False, raw=text)
+        self.data["grant"] = True
+        self.invoke("plan", ok=False)
+        del self.data["grant"]
+        self.assertEqual(self.invoke("plan")["selected"], "demo")
+        self.request.unlink()
+        self.request.symlink_to(self.base / "real")
+        self.assertIn("Check the request JSON", self.invoke("plan", ok=False))
+
+    def test_literal_backslash_run_is_preserved(self):
+        argument = chr(92) * 100000
+        self.obj["package"]["units"][0]["check_argv"] = ["example", argument]
+        check = self.invoke("plan")["graph"]["tasks"][-1]
+        self.assertEqual(check["argv"], ["example", argument])
+
+    def test_encoded_sensitive_strings_and_usage_errors(self):
+        self.assertIn("check command arguments", self.invoke("init", self.output, "--mode", "bad", ok=False))
+        for secret in ('Post {"password":"XYZZY"}', 'Post {"pwd":"XYZZY"}',
+                       r'curl -d "{\"password\":\"XYZZY\"}"',
+                       r'curl -d "{\"p\u0061ssword\":\"XYZZY\"}"'):
+            self.obj["package"]["units"][0]["check_argv"] = ["example", secret]
+            self.assertIn("sensitive fields", self.invoke("plan", ok=False))
+            self.init(self.output, ok=False)
+            self.assertFalse(self.output.exists())
+        self.obj["package"]["units"][0]["check_argv"] = ["example"]
+        self.obj["title"] = self.obj["package"]["objective"] = 'Post {"password":"XYZZY"}'
+        encoded = json.dumps(self.data).replace("password", r"p\u0061ssword")
+        self.assertIn("sensitive fields", self.invoke("plan", ok=False, raw=encoded))
+
+
+if __name__ == "__main__":
+    unittest.main()

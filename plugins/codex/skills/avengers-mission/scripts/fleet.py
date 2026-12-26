@@ -167,7 +167,7 @@ def normalize(raw):
     """Validate before approval. Resolve defaults; digest binds effective policy."""
     require(isinstance(raw, dict), "Graph must be an object")
     allowed = {"id", "objective", "mode", "workflow", "threat", "assembly", "agents",
-               "routing", "limits", "resources", "tasks", "acceptance", "max_rounds",
+               "routing", "limits", "resources", "tasks", "acceptance", "max_rounds", "warning_retries",
                "version", "base_ref"}
     require(set(raw) <= allowed, "Unknown graph field")
     version = raw.get("version", GRAPH_VERSION)
@@ -309,6 +309,11 @@ def normalize(raw):
              "mode": mode, "workflow": workflow, "threat": threat, "assembly": assembly,
              "agents": sorted(chosen), "routing": routing, "limits": limits, "resources": resources,
              "max_rounds": max_rounds, "tasks": list(nodes.values())}
+    # Omission must preserve existing normalized graphs and signed digests.
+    if "warning_retries" in raw:
+        extra = raw["warning_retries"]
+        require(type(extra) is int and 0 <= extra <= 2, "warning_retries must be 0, 1 or 2")
+        graph["warning_retries"] = extra
     if "base_ref" in raw:
         graph["base_ref"] = raw["base_ref"]
     return graph
@@ -895,6 +900,17 @@ def triage_review(state, target, builder, result):
         return [{"finding": None, "reason": f"attribution not verifiable ({type(exc).__name__}: {exc})"}]
 
 
+def repair_available(graph, builder, review):
+    """Called only after local attribution succeeds. Never converts FAIL to PASS."""
+    normal = graph["max_rounds"]
+    if builder["attempts"] < normal:
+        return True
+    return (builder["attempts"] < normal + graph.get("warning_retries", 0)
+            and review is not None and review["verdict"] == "FAIL"
+            and bool(review["findings"])
+            and all(f["severity"] == "warning" for f in review["findings"]))
+
+
 def finish(state, task, result, error):
     graph, records = state["graph"], state["tasks"]
     rec = records[task["id"]]
@@ -916,7 +932,11 @@ def finish(state, task, result, error):
             rec["error"] = "Review findings need operator triage"; rec["triage"] = triage
             event(state, "review-escalated", task=task["id"], target=target["id"],
                   findings=len(result["review"]["findings"]))
-        elif target["kind"] == "build" and builder["attempts"] < graph["max_rounds"]:
+        elif target["kind"] == "build" and repair_available(
+                graph, builder, result["review"] if review_failed else None):
+            if builder["attempts"] >= graph["max_rounds"]:
+                event(state, "warning-retry", task=target["id"], attempt=builder["attempts"] + 1,
+                      candidate=builder["result"]["commit"])
             builder["repair"] = result["review"] if review_failed else {
                 "test_failure": result["test_failure"], "argv": task["argv"],
                 "instruction": "Reproduce and fix within approved scope; do not run unleased shared resources."}
