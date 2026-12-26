@@ -291,6 +291,11 @@ Run the tests from the plugin root with `python3 -m unittest discover -s tests -
 `tools/` holds dev-only tooling, such as `tools/make-debug-fixture.py` for building
 a debug-session fixture. It is not part of the plugin surface.
 
+## Project Agent Factory (alpha)
+
+Use `/avengers-dev:avengers-project` in Claude Code or the `avengers-project` skill in Codex.
+[Project onboarding](docs/PROJECT-AGENT.md) covers inputs, private bundle creation and supervision limits.
+
 ## Experimental hybrid graph harness
 
 The optional Codex companion and Claude `/avengers-dev:avengers-fleet` skill

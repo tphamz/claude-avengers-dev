@@ -1012,6 +1012,38 @@ class FleetTests(unittest.TestCase):
             fleet.execute_task(state["graph"], review, good, self.root / "review.log")
             agent.assert_called_once()
 
+    def test_warning_reserve_rebuilds_and_requires_fresh_pass(self):
+        tasks = self.chain("alpha", self.worktree("alpha"))
+        state = self.state(tasks, max_rounds=1, warning_retries=2)
+        before = state["digest"]
+        state["graph"]["warning_retries"] = 1
+        self.assertNotEqual(before, fleet.state_digest(state))
+        state["graph"]["warning_retries"] = 2
+        warning = failing(dict(finding("alpha.txt", 1), severity="warning"))
+        self.run_scripted(state, {"alpha-review": [warning, warning]})
+        self.assertEqual(state["stage"], "verified")
+        self.assertEqual(len(self.events(state, "warning-retry")), 2)
+        self.assertEqual(state["tasks"]["alpha-review"]["attempts"], 3)
+        self.assertEqual(state["tasks"]["alpha-check"]["attempts"], 1)
+        self.assertEqual(len(state["tasks"]["alpha-review"]["history"]), 2)
+
+    def test_warning_reserve_never_waives_or_expands_scope(self):
+        local = dict(finding("alpha.txt", 1), severity="warning")
+        for i, (results, attempts, extra) in enumerate([
+                ([failing(local)], 1, {}),
+                ([failing(local)] * 2, 2, {"warning_retries": 1}),
+                ([failing(local, finding("alpha.txt", 1))], 1, {"warning_retries": 2}),
+                ([failing(dict(local, attribution="upstream"))], 1, {"warning_retries": 2})]):
+            with self.subTest(i=i):
+                tasks = self.chain("alpha", self.worktree("trial" + str(i)))
+                state = self.state(tasks, max_rounds=1, **extra)
+                self.run_scripted(state, {"alpha-review": results})
+                self.assertEqual(state["stage"], "escalated")
+                self.assertEqual(state["tasks"]["alpha"]["attempts"], attempts)
+                self.assertEqual(state["tasks"]["alpha-check"]["attempts"], 0)
+        self.assertFalse(fleet.repair_available({"max_rounds": 1, "warning_retries": 2},
+                                                {"attempts": 1}, None))
+
     def test_local_label_on_untouched_file_escalates(self):
         state = self.state(self.chain("alpha", self.worktree("alpha")))
         self.run_scripted(state, {"alpha-review": [failing(finding("README", 1))]})

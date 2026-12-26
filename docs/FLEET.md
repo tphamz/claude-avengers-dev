@@ -471,3 +471,21 @@ SDD Phase B has one Thor and shared `tasks.md`/`tests.md` ordering. BMAD Phases 
 2. Install both packages, verify Codex marketplace and skill discovery plus CLI flags/structured output in authenticated local sessions. Test a native Claude workflow and one graph in each provider mode. Confirm exact worktree permissions and no unintended billing, nesting or production credential access. Role prompts alone are not a security guarantee.
 3. Run a two-builder hybrid graph with real overlapping timestamps, a failed review, correction, integration commit and exclusive E2E wrapper with a real test database. Demonstrate cleanup/recovery on interruption, permission denial and timeout. Record queue delays, concurrency, test timing and actual outcomes; measure hardware and subscription limits before increasing defaults.
 4. Implement native SDD/BMAD graph adapter, enforce nested-agent/permission policies through provider hooks or capability sandbox, and integrate a tracker with queue/idle metrics, durable interruption recovery and resource reconciliation. Keep dynamic reinforcements, self-improvement and AI/MLOps equipment for subsequent separately reviewed changes.
+
+### Optional warning repair allowance
+
+A new plan or graph can set `"warning_retries": 2` alongside `max_rounds`.
+The value is an integer from 0 to 2. Omission keeps the old digest and
+behavior. For each build, reserve at most that many additional builder and
+reviewer calls beyond the usual attempts. For example, two normal rounds
+and two warning retries permit at most four build attempts per unit.
+The graph digest binds this choice before dispatch. Existing signed graphs
+cannot acquire additional retries. Use an updated runner for the entire mission.
+
+Only a failed review containing exclusively verified local warnings can
+use the reserve. All existing diff and attribution checks still apply.
+A failed check, mixed or critical report, uncertain attribution, or integration
+failure cannot use it. Each extra repair records a warning-retry event with
+the failed candidate and preserves the earlier verdict. A changed candidate
+must pass fresh independent review and executable checks. Exhaustion still
+escalates. The allowance never signs off a warning or grants new permissions.

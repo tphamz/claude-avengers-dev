@@ -34,6 +34,16 @@ class PlannerTests(unittest.TestCase):
             with self.assertRaises(GateError):
                 compile_plan(bad)
 
+    def test_warning_retries_are_opt_in_and_bounded(self):
+        self.assertNotIn("warning_retries", compile_plan(self.plan([unit("api")])))
+        for value in (0, 1, 2):
+            graph = compile_plan(self.plan([unit("api")], warning_retries=value))
+            self.assertEqual(graph["warning_retries"], value)
+            self.assertEqual(normalize(graph), graph)
+        for bad in (True, -1, 3, "2", 1.0, None):
+            with self.assertRaises(GateError):
+                compile_plan(self.plan([unit("api")], warning_retries=bad))
+
     def test_commit_paths_are_explicit_and_relative(self):
         for paths in ([], ["../outside"], ["/absolute"], [".git/config"], ["a", "a"]):
             with self.assertRaises(GateError):
