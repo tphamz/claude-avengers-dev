@@ -1,0 +1,119 @@
+{
+  "version": 2,
+  "id": "factory-alpha",
+  "base_ref": "refs/heads/codex/v3-proposal",
+  "objective": "Read-only Project Agent Factory v1. Follow specs/stories/project-agent.md alpha contract only. No installs, remote access, real project data, execution of discovered commands, policy or Fleet changes.",
+  "acceptance": [
+    "Offline discovery to validated dry plan on disposable repositories through both skill layouts",
+    "No mutation of assessed input, provider calls or approvals. Full regression suite passes.",
+    "Three supervision modes, conflict detection and operator-reviewed migration preview only. No execution authority."
+  ],
+  "workflow": "auto",
+  "mode": "hybrid",
+  "routing": {
+    "thor": "codex",
+    "captain": "claude"
+  },
+  "limits": {
+    "total": 2,
+    "codex": 2,
+    "claude": 1,
+    "builders": 2,
+    "reviewers": 1
+  },
+  "threat": "ultron",
+  "max_rounds": 2,
+  "units": [
+    {
+      "id": "inventory",
+      "objective": "Implement inventory.assess(root, sources) per alpha contract using stdlib. Read specs/stories/project-agent.md. Only synthetic offline inputs. Offline only. No network, installation, credentials or real project inputs. Include the configurable supervision amendment.",
+      "acceptance": [
+        "Exercise missing files, path escapes, secrets, injection, stale hashes and capability confidence",
+        "Add substantive unittest cases in test_project_inventory.py",
+        "Direct script must run unittest.main(), fail on missing implementation and also work under suite discovery",
+        "Audit legacy instructions across all modes and protect non-engineering gates"
+      ],
+      "worktree": "/ABSOLUTE/av3-inventory",
+      "depends_on": [],
+      "check_argv": [
+        "python3",
+        "tests/test_project_inventory.py",
+        "-v"
+      ],
+      "commit_paths": [
+        "plugins/codex/skills/avengers-project/scripts/inventory.py",
+        "plugins/codex/skills/avengers-project/scripts/supervision.py",
+        "tests/test_project_inventory.py"
+      ],
+      "timeout": 1200
+    },
+    {
+      "id": "roadmap",
+      "objective": "Implement roadmap.plan(request, inventory) per alpha contract with existing planner. Read specs/stories/project-agent.md. Only synthetic offline inputs. Offline only. No network, installation, credentials or real project inputs. Include the configurable supervision amendment.",
+      "acceptance": [
+        "Exercise cycles, missing/stale evidence, conflicting decisions, blocked siblings, priority and Fleet normalization",
+        "Add substantive unittest cases in test_project_roadmap.py",
+        "Direct script must run unittest.main(), fail on missing implementation and also work under suite discovery",
+        "Model supervision checkpoints without granting authority"
+      ],
+      "worktree": "/ABSOLUTE/av3-roadmap",
+      "depends_on": [],
+      "check_argv": [
+        "python3",
+        "tests/test_project_roadmap.py",
+        "-v"
+      ],
+      "commit_paths": [
+        "plugins/codex/skills/avengers-project/scripts/roadmap.py",
+        "tests/test_project_roadmap.py"
+      ],
+      "timeout": 1200
+    },
+    {
+      "id": "factory",
+      "objective": "Wire alpha CLI, agent output and provider skill wrappers per contract. Read specs/stories/project-agent.md. Only synthetic offline inputs. Offline only. No network, installation, credentials or real project inputs. Include the configurable supervision amendment.",
+      "acceptance": [
+        "Exercise both skill layouts end-to-end, existing and empty projects, refusal to overwrite and stable dry run",
+        "Add substantive unittest cases in test_project_factory.py",
+        "Direct script must run unittest.main(), fail on missing implementation and also work under suite discovery",
+        "Ask owner mode, generate a single preference and validate pinned external migration previews without changing sources"
+      ],
+      "worktree": "/ABSOLUTE/av3-factory",
+      "depends_on": [
+        "inventory",
+        "roadmap"
+      ],
+      "check_argv": [
+        "python3",
+        "tests/test_project_factory.py",
+        "-v"
+      ],
+      "commit_paths": [
+        "plugins/codex/skills/avengers-project/scripts/project.py",
+        "plugins/codex/skills/avengers-project/SKILL.md",
+        "skills/avengers-project/SKILL.md",
+        "tests/test_project_factory.py"
+      ],
+      "timeout": 1200
+    }
+  ],
+  "integration": {
+    "objective": "Combine checked candidates without manual edits",
+    "acceptance": [
+      "Offline discovery to validated dry plan on disposable repositories through both skill layouts",
+      "No mutation of assessed input, provider calls or approvals. Full regression suite passes.",
+      "Three supervision modes, conflict detection and operator-reviewed migration preview only. No execution authority."
+    ],
+    "worktree": "/ABSOLUTE/av3-integration",
+    "check_argv": [
+      "python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests",
+      "-v"
+    ],
+    "timeout": 1200
+  }
+}
