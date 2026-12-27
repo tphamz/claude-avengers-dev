@@ -88,5 +88,22 @@ python3 -I -B tools/smoke-fleet-provider.py codex --repair --evidence "$OUT/code
 
 Both private bundles were verified, cloned and checked with Git fsck.
 Published digests identify those artifacts. They are not provider attestations.
-The release remains on hold for matched operator measurements and containment
-of real delegated workers. No production deployment or package version bump.
+## Matched operator follow-up
+
+The [study](MATCHED-STUDY.md) on 7c70b8c recorded six manual decisions
+(three admissions and three output acceptances) and four project decisions
+(one grant and three output acceptances). An independent recount from the
+private authenticated records reproduced the report. Both arms produced
+4, 9 and 13 with identical trees, attempts and review histories. Both
+repaired the first rejected answer. This is one manual-first observation
+on fixed fixtures with no live calls. Terminal input does not attest identity.
+The private report digest is
+`95c40ba5837620765e2aad808080c2eeb8235ed147d72cc90d746efc233fce06`.
+
+The [offline CLI check](CLI-BOUNDARY.md) found no logged-in identity for either
+client in an isolated home. Real delegated development remains unqualified.
+No production deployment or package version bump.
+
+The [inference broker](INFERENCE-BROKER.md) passed one live fixed arithmetic
+repair per provider. The CLI stays in the trusted supervisor. Its endpoint
+routing and arbitrary project workloads remain outside this evidence.
