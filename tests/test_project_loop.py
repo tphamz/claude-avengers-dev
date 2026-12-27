@@ -598,26 +598,34 @@ class ProjectLoop(unittest.TestCase):
             time.sleep(0.02)
         return False
 
-    def test_no_client_starts_after_an_abort(self):
+    def test_abort_while_a_client_is_starting(self):
+        """The process exists, but its registration is held back until the supervisor has gone."""
         code = """
-import os, sys, tempfile, threading
+import sys, tempfile, threading, time
 sys.path.insert(0, sys.argv[1])
 import project_loop as loop
-tempfile.tempdir, leave = sys.argv[2], os._exit
-def popen(*args, **options):
-    print("client started", flush=True)
-    sys.exit()
-def slow_exit(code):
-    queued = threading.Thread(target=loop.note_provider.launch, args=("client", [], {}, "", 1), daemon=True)
-    queued.start()
-    queued.join(0.5)
-    leave(code)
-loop.note_provider.subprocess.Popen, os._exit = popen, slow_exit
+tempfile.tempdir = sys.argv[2]
+popen, started = loop.note_provider.subprocess.Popen, threading.Event()
+def held(*args, **options):
+    print(popen(*args, **options).pid, flush=True)
+    started.set()
+    time.sleep(60)
+loop.note_provider.subprocess.Popen = held
+client = "import time; open('" + sys.argv[2] + "/marker', 'w'); time.sleep(20)"
+threading.Thread(target=loop.note_provider.launch, args=(sys.executable, ["-c", client], {}, "", 30), daemon=True).start()
+started.wait(10)
 loop.abort(124)
 """
-        done = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(SCRIPTS), str(self.tmp)],
-                              timeout=60, stdout=subprocess.PIPE, text=True)
-        self.assertEqual((done.returncode, done.stdout), (124, ""))
+        supervisor = subprocess.Popen([sys.executable, "-I", "-B", "-c", code, str(SCRIPTS), str(self.tmp)],
+                                      stdout=subprocess.PIPE, text=True)
+        self.addCleanup(supervisor.stdout.close)
+        self.addCleanup(supervisor.wait)
+        self.addCleanup(supervisor.kill)
+        client = int(supervisor.stdout.readline())
+        self.addCleanup(self.kill, client)
+        self.assertEqual(supervisor.wait(timeout=3), 124)  # at once, without waiting for the client
+        self.assertTrue(self.gone(client), "The client survived")
+        self.assertFalse((self.tmp / "marker").exists())
 
     def test_nohup_stays_in_force(self):
         code = (f"import os, signal, sys; sys.path.insert(0, {str(SCRIPTS)!r}); import project_loop; "

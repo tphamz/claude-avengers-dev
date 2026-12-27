@@ -360,20 +360,92 @@ class NoteProvider(unittest.TestCase):
                 thread.join(5)
                 self.assertEqual(result, [code, ""])
 
-    def test_stop_active_waits_for_a_client_that_is_starting(self):
-        started, popen = threading.Event(), broker.subprocess.Popen
+    def test_abort_before_the_order_starts_no_client(self):
+        """Abort at each point between the start of the process and the order to run the client."""
+        marker = self.tmp / "marker"
+        scans, started = [], []
 
-        def slow(*args, **options):
-            proc = popen(*args, **options)
-            started.set()
-            time.sleep(0.3)
-            return proc
-        with patch.object(broker.subprocess, "Popen", slow):
-            thread, result = self.start("import time; time.sleep(20)")
-            self.assertTrue(started.wait(10))
-            broker.stop_active()
-            thread.join(5)
-        self.assertEqual(result, [-signal.SIGKILL, ""])
+        class Active(set):
+            def add(self, proc):
+                started.append(proc)
+                if when == "before registration":
+                    broker.stop_active(final=True)
+                super().add(proc)
+                if when == "after registration":
+                    broker.stop_active(final=True)
+
+            def __iter__(self):
+                scans.append(broker._aborting)
+                return super().__iter__()
+        for when, code in (("before registration", 127), ("after registration", -signal.SIGKILL)):
+            with self.subTest(when), patch.object(broker, "_active", Active()), \
+                    patch.object(broker, "_aborting", False):
+                with self.assertRaisesRegex(ValueError, "did not start"):
+                    broker.launch(sys.executable, ["-c", "open(%r, 'w')" % str(marker)], {}, "", 10)
+                self.assertEqual(started.pop().returncode, code)
+                self.assertEqual(scans.pop(), True)  # the flag is set before the scan
+                self.assertFalse(marker.exists())
+        self.assertEqual(broker.launch(sys.executable, ["-c", ""], {}, "", 10), (0, ""))
+
+    def test_client_sees_exactly_the_given_process_setup(self):
+        env = {"PATH": "/usr/bin:/bin", "EMPTY": "", "LINES": "1\n2", "NAME": "\u00e9"}
+        code, output = broker.launch("/usr/bin/env", [], env, "", 10)
+        start, scratch = output.rsplit("TMPDIR=", 1)
+        self.assertEqual((code, start), (0, "".join("%s=%s\n" % pair for pair in env.items())))
+        self.assertRegex(scratch, r"^/\S+/tmp\n$")
+        args = ["-c", 'printf "%s|" "$0" "$@"', "zero", "", "a b", "\u00e9\n", "x" * 100000]
+        self.assertEqual(broker.launch("/bin/sh", args, env, "", 10), (0, "|".join(args[2:]) + "|"))
+        for stderr, expected in ((broker.subprocess.DEVNULL, ""), (broker.subprocess.STDOUT, "e\n")):
+            self.assertEqual(broker.launch("/bin/sh", ["-c", "echo e >&2"], env, "", 10, stderr), (0, expected))
+        for name in ("SIGPIPE", "SIGXFSZ"):  # not ignored
+            self.assertEqual(broker.launch("/bin/sh", ["-c", "kill -%s $$; echo ignored" % name[3:]], env, "", 10),
+                             (-getattr(signal, name), ""))
+
+    def test_client_inherits_only_the_standard_streams(self):
+        ready = self.tmp / "ready"
+        self.start("import time; open(%r, 'w').close(); time.sleep(20)" % str(ready))
+        self.addCleanup(broker.stop_active)
+        limit = time.monotonic() + 10
+        while time.monotonic() < limit and not ready.exists():
+            time.sleep(0.02)
+        probe = ("import os\nfor n in range(256):\n  try: os.fstat(n)\n  except OSError: continue\n  print(n, end=' ')")
+        self.assertEqual(broker.launch(sys.executable, ["-c", probe], {}, "", 10), (0, "0 1 2 "))
+        # The starter holds its own end only. Otherwise it could not notice that the supervisor died.
+        with patch.object(broker, "STARTER", "import sys\nprint(sys.argv[1])\n" + probe), \
+                patch.object(broker.socket.socket, "recv", return_value=b"+"):
+            code, output = broker.launch("unused", [], {}, "", 10)
+        self.assertEqual(output.split("\n")[1].split(), ["0", "1", "2", output.split("\n")[0]])
+
+    def test_client_that_cannot_start_is_refused(self):
+        plain = self.tmp / "plain"
+        plain.write_text("not executable")
+        for binary in (self.tmp / "missing", plain):
+            for stderr in (broker.subprocess.DEVNULL, broker.subprocess.STDOUT):
+                with self.subTest(binary=binary.name, stderr=stderr), \
+                        self.assertRaisesRegex(ValueError, "did not start"):
+                    broker.launch(binary, [], {}, "", 10, stderr)
+        for starter in ("print('PASS')", "not python"):
+            with self.subTest(starter), patch.object(broker, "STARTER", starter), \
+                    self.assertRaisesRegex(ValueError, "did not start"):
+                broker.launch(sys.executable, ["-c", ""], {}, "", 10)
+        with patch.object(broker.socket.socket, "recv", side_effect=ConnectionResetError), \
+                self.assertRaisesRegex(ValueError, "did not start"):
+            broker.launch(sys.executable, ["-c", ""], {}, "", 10)
+
+    def test_time_limit_covers_a_starter_that_hangs(self):
+        begin = time.monotonic()
+        # The order is larger than the socket buffer, so sending it blocks as well.
+        with patch.object(broker, "STARTER", "import time; time.sleep(20)"), \
+                self.assertRaisesRegex(ValueError, "timed out"):
+            broker.launch(sys.executable, ["x" * 1000000], {}, "", 2)
+        self.assertLess(time.monotonic() - begin, 3.5)
+
+    def test_failed_process_start_leaks_no_descriptor(self):
+        pair = broker.socket.socketpair()
+        with patch.object(broker.socket, "socketpair", return_value=pair), \
+                patch.object(broker.subprocess, "Popen", side_effect=OSError), self.assertRaises(OSError):
+            broker.launch(sys.executable, [], {}, "", 10)
+        self.assertEqual([end.fileno() for end in pair], [-1, -1])
 
     def test_tools_and_configuration_are_disabled(self):
         args = broker.ARGS["claude"]

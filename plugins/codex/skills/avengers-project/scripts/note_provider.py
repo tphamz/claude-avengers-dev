@@ -33,11 +33,11 @@ import re
 import select
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unicodedata
 
@@ -245,22 +245,44 @@ def collect(proc, seconds):
         proc.stdout.close()
 
 
+# Runs first in every new client process, then becomes the client. Without a complete order
+# it exits, so a supervisor that dies early leaves no client. It never prints anything.
+STARTER = """
+import json, os, signal, sys
+gate, order = int(sys.argv[1]), b""
+try:
+    while True:
+        block = os.read(gate, 65536)
+        if not block:
+            break
+        order += block
+    command, env = json.loads(order)
+    for name in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):  # ignored by Python, and exec would keep that
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
+    os.set_inheritable(gate, False)
+    os.write(gate, b"+")
+    os.execve(command[0], command, env)
+except Exception:
+    os.write(gate, b"-")
+finally:
+    os._exit(127)
+"""
+
 _active = set()
-_starting = threading.RLock()
+_aborting = False
 
 
 def stop_active(final=False):
-    """Kill running clients. Wait briefly for one that is starting, so it is not missed.
-    With final the caller exits next, so the lock is kept and no other client can start."""
-    held = _starting.acquire(timeout=5)
-    try:
-        for proc in tuple(_active):
-            # Even if the leader has exited: a child may still hold the output open.
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(proc.pid, signal.SIGKILL)
-    finally:
-        if held and not final:
-            _starting.release()
+    """Kill running clients. With final the caller exits next, and no other client can start."""
+    global _aborting
+    # The flag comes first and launch() registers before it reads the flag. So a client is
+    # either in this scan, or it gets no order and ends when the supervisor's exit closes its gate.
+    _aborting = _aborting or final
+    for proc in tuple(_active):
+        # Even if the leader has exited: a child may still hold the output open.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
 
 
 def launch(binary, args, env, prompt, seconds, stderr=subprocess.DEVNULL):
@@ -274,15 +296,29 @@ def launch(binary, args, env, prompt, seconds, stderr=subprocess.DEVNULL):
         scratch.mkdir()
         stdin.write(prompt.encode("utf-8"))
         stdin.seek(0)
-        with _starting:
-            proc = subprocess.Popen([str(binary), *args], cwd=str(empty), env=dict(env, TMPDIR=str(scratch)),
-                                    stdin=stdin, stdout=subprocess.PIPE, stderr=stderr,
-                                    close_fds=True, start_new_session=True)
+        # The order holds the exact environment, because an interpreter changes its own.
+        order = json.dumps([[str(binary), *args], dict(env, TMPDIR=str(scratch))]).encode("ascii")
+        gate, inner = socket.socketpair()
+        with gate:
+            with inner:
+                proc = subprocess.Popen([sys.executable, "-I", "-S", "-B", "-c", STARTER, str(inner.fileno())],
+                                        cwd=str(empty), env={}, stdin=stdin, stdout=subprocess.PIPE, stderr=stderr,
+                                        close_fds=True, pass_fds=(inner.fileno(),), start_new_session=True)
+            deadline = time.monotonic() + seconds
             _active.add(proc)
-        try:
-            result = collect(proc, seconds)
-        finally:
-            _active.discard(proc)
+            try:
+                gate.settimeout(seconds)
+                with contextlib.suppress(OSError):  # a starter that died or hangs is refused below
+                    if not _aborting:
+                        gate.sendall(order)
+                    gate.shutdown(socket.SHUT_WR)
+                result = collect(proc, deadline - time.monotonic())
+            finally:
+                _active.discard(proc)
+            status = b""
+            with contextlib.suppress(OSError):  # Linux: reset, if the starter died without reading
+                status = gate.recv(16)
+            need(status == b"+", "Provider client did not start")
         need(not any(empty.iterdir()), "Provider client wrote to its working directory")
         return result
 
