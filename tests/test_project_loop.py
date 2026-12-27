@@ -1,7 +1,11 @@
 """Real Git and Fleet scheduling. Provider transport and operator terminal are doubles."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -129,7 +133,8 @@ class ProjectLoop(unittest.TestCase):
     def test_ignored_instructions_block_execution(self):
         self.source("mixed", {"CLAUDE.md": "Review.", ".gitignore": "*\n!CLAUDE.md\n!.gitignore\n"})
         home = self.ready()
-        for name in (".claude/rules/local.md", "CLAUDE.local.md", "pkg/AGENTS.md", "docs/policy.md"):
+        for name in (".claude/rules/local.md", "CLAUDE.local.md", "pkg/AGENTS.md", "docs/policy.md",
+                     "AGENTS.override.md", "pkg/AGENTS.override.md"):
             with self.subTest(name=name):
                 path = self.root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -388,6 +393,140 @@ class ProjectLoop(unittest.TestCase):
         self.commit("Existing note")
         with self.assertRaisesRegex(f.GateError, "Output path"):
             self.prepare()
+
+    def test_source_git_directory_is_never_written(self):
+        def snapshot():
+            files = [p for p in (self.root / ".git").rglob("*") if p.is_file()]
+            return {str(p): (p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_ino) for p in files}
+        os.utime(self.root / "AGENTS.md", (1, 1))  # a stale index, which git status would refresh
+        before = snapshot()
+        home = self.ready()
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(ac.manage(home, "run")["progress"], "2/2")
+        self.assertEqual(snapshot(), before)
+
+    def test_submodules_are_refused_before_their_commands_run(self):
+        sub, marker = self.root / "sub", self.tmp / "ran"
+        sub.mkdir()
+        ac.git(sub, "init", "-q", "--template=", "-b", "main")
+        (sub / "file.txt").write_text("Text\n")
+        ac.git(sub, "add", "-A")
+        ac.git(sub, "commit", "-qm", "Start")
+        ac.git(self.root, "add", "--no-warn-embedded-repo", "sub")
+        self.commit("Submodule")
+        (sub / ".git/info").mkdir(exist_ok=True)
+        (sub / ".git/info/attributes").write_text("* filter=x\n")
+        ac.git(sub, "config", "filter.x.clean", f"touch '{marker}'; cat")
+        os.utime(sub / "file.txt", (1, 1))
+
+        def refused():
+            with self.assertRaisesRegex(f.GateError, "Submodules are not supported"):
+                self.prepare()
+        with self.subTest("committed"):
+            refused()
+            self.assertFalse(marker.exists())
+        with self.subTest("only in HEAD"):
+            ac.git(self.root, "rm", "-q", "--cached", "sub")
+            refused()
+        with self.subTest("only in the index"):
+            self.source("staged", {"AGENTS.md": "Rules\n"})
+            ac.git(self.root, "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sub")
+            refused()
+
+    def test_changed_clone(self):
+        home = self.ready()
+        repo = home / "repo.git"
+        hooks, alternates, config = repo / "hooks", repo / "objects/info/alternates", repo / "config"
+        with self.subTest("hooks"):
+            hooks.mkdir()
+            self.blocked("shared objects, partial history or hooks", home)
+            hooks.rmdir()
+        with self.subTest("alternates"):
+            alternates.parent.mkdir(exist_ok=True)
+            alternates.write_text(f"{self.root}/.git/objects\n")
+            self.blocked("shared objects, partial history or hooks", home)
+            alternates.unlink()
+        with self.subTest("config"):
+            original = config.read_text()
+            config.write_text(original + "# harmless to Git\n")
+            self.blocked("Changed source, policy, clone", home)
+            config.write_text(original)
+        self.assertFalse(self.build.called)
+        self.assertEqual(ac.manage(home, "run")["progress"], "2/2")
+
+    def test_redirected_worktree(self):
+        home = self.ready()
+        self.build.side_effect = lambda *a: ac.request_pause(home) or "Text"
+        ac.manage(home, "run")
+        self.build.side_effect = lambda *a: "Text"
+        admin = home / "repo.git/worktrees/work-cache-notes"
+        # Both edits still resolve to the same place, so Git itself notices nothing.
+        for link, text in ((home / "work-cache-notes/.git", f"gitdir: {admin}/.\n"),
+                           (admin / "commondir", f"{home}/repo.git\n")):
+            with self.subTest(link=link.name):
+                original = link.read_text()
+                link.write_text(text)
+                self.blocked("Redirected worktree", home, "resume")
+                link.write_text(original)
+        self.assertEqual(ac.manage(home, "resume")["progress"], "2/2")
+
+    def test_candidate_must_be_one_added_regular_file(self):
+        home = self.ready()
+        commit = ac.manage(home, "run")["verified"]["cache-notes"]
+        work, start = home / "work-cache-notes", ac.git(self.root, "rev-parse", "HEAD")
+        note = work / ac.target("cache-notes")
+        expected = ac.sha256(note.read_bytes())
+
+        def check():
+            return ac.candidate(home, "cache-notes", start, ac.git(work, "rev-parse", "HEAD"), expected)
+
+        def amend():
+            ac.git(work, "add", "-A")
+            ac.git(work, "commit", "-q", "--amend", "--no-edit")
+        cases = (("Wrong parent", lambda: ac.git(work, "commit", "-q", "--allow-empty", "-m", "Extra")),
+                 ("Change outside the approved file", lambda: (work / "extra.txt").write_text("x") and amend()),
+                 ("Not a regular file", lambda: note.chmod(0o755) or amend()))
+        for message, change in cases:
+            with self.subTest(message=message):
+                self.assertEqual(check(), note.read_text())
+                change()
+                with self.assertRaisesRegex(f.GateError, message):
+                    check()
+                ac.git(work, "reset", "-q", "--hard", commit)
+
+    def test_watchdog_ends_a_hung_supervisor(self):
+        # A separate process, because the watchdog exits without cleanup.
+        code = (f"import sys, time; sys.path.insert(0, {str(SCRIPTS)!r}); import project_loop; "
+                "project_loop.start_watchdog(0.1); time.sleep(10)")
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", code], timeout=60)
+        self.assertEqual(done.returncode, 124)
+
+    def test_ctrl_c_requests_a_pause(self):
+        home = self.ready()
+        # Without the loop's own handler the signal reaches this mock, not the test runner.
+        unhandled = Mock()
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, unhandled))
+        self.build.side_effect = lambda *a: os.kill(os.getpid(), signal.SIGINT) or "Text"
+        with patch.object(ac, "start_watchdog") as watchdog:
+            report = ac.manage(home, "run", watchdog=True)
+        self.assertEqual((report["progress"], report["paused"]), ("1/2", True))
+        self.assertFalse(unhandled.called)
+        (seconds,), _ = watchdog.call_args
+        self.assertTrue(0 < seconds <= ac.SECONDS)
+
+    def test_pause_and_revoke_commands(self):
+        home = self.ready()
+
+        def command(action):
+            out = io.StringIO()
+            with patch.object(sys, "argv", ["project_loop.py", action, home.name]), contextlib.redirect_stdout(out):
+                ac.main()
+            return json.loads(out.getvalue())
+        self.assertTrue(command("pause")["paused"])
+        self.assertEqual(ac.manage(home, "run")["progress"], "0/2")
+        self.assertTrue(command("revoke")["revoked"])
+        self.blocked("Expired or revoked", home)
+        self.assertFalse(self.build.called)
 
     def test_guard_runs_again_inside_the_provider_call(self):
         home = self.ready()

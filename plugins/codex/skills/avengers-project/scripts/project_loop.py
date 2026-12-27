@@ -42,7 +42,7 @@ NOTE_LIMIT = note_provider.NOTE_LIMIT + 1  # one final newline
 POLICY_LIMIT = 64
 CHECK = "trusted-note-check"
 POLICY = re.compile(
-    r"^(?:BACKLOG|PLANS)\.md$|(?:^|/)(?:AGENTS|CLAUDE(?:\.local)?)\.md$|(?:^|/)\.claude/rules(?:/|$)|"
+    r"^(?:BACKLOG|PLANS)\.md$|(?:^|/)(?:AGENTS(?:\.override)?|CLAUDE(?:\.local)?)\.md$|(?:^|/)\.claude/rules(?:/|$)|"
     r"^(?:[^/]+/)?[^/]*(?:policy|governance|state|status|roadmap|budget)[^/]*\.(?:md|json|ya?ml|toml)$", re.I)
 # Source settings that could run a program, reach a network or move the worktree.
 UNSAFE = r"^(filter\..*\.(clean|smudge|process)|extensions\.partialclone|remote\..*\.promisor|core\.worktree)$"
@@ -66,6 +66,7 @@ DISPOSITIONS = [
 ]
 RISKS = [
     "Briefs and generated notes leave this machine through the two clients and use subscription quota",
+    "Codex may add the operator's global AGENTS.md or AGENTS.override.md to its request",
     "Notes can be wrong. A provider PASS is an opinion, and the check covers only path, bytes and history",
     "Another process of the same user can tamper with local state",
 ]
@@ -159,8 +160,14 @@ def inspect(root, listed=()):
     require(git(root, "rev-parse", "--is-shallow-repository") == "false"
             and git(root, "rev-parse", "--show-object-format") == "sha1", "Expected a full SHA-1 repository")
     fleet.require_original_history(root)
-    head = fleet.clean_head(root)
-    rows = {name: (mode, blob) for mode, blob, name in tree(root, head)
+    head = git(root, "rev-parse", "HEAD")
+    entries = tree(root, head)
+    staged = fleet.raw_git(root, "ls-files", "--stage", "-z").decode(errors="replace").split("\0")
+    # Git status runs the filters in a submodule's own config, which the UNSAFE check cannot see.
+    require(not any(row[0] == fleet.GITLINK for row in entries)
+            and not any(row.startswith(fleet.GITLINK + " ") for row in staged), "Submodules are not supported")
+    require(fleet.clean_head(root) == head, "Changed source")
+    rows = {name: (mode, blob) for mode, blob, name in entries
             if POLICY.search(name) or name in listed}
     require("AGENTS.md" in rows or "CLAUDE.md" in rows, "Source needs a tracked root AGENTS.md or CLAUDE.md")
     for name in ("AGENTS.md", "CLAUDE.md"):
@@ -594,7 +601,8 @@ def report(home):
 def isolate():
     """Clean environment. note_provider sampled client paths and overrides at import."""
     rc.isolate()
-    os.environ.update(GIT_NO_LAZY_FETCH="1",
+    # Without optional locks, git status does not refresh the source's index.
+    os.environ.update(GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0",
                       GIT_AUTHOR_NAME="Project loop", GIT_COMMITTER_NAME="Project loop",
                       GIT_AUTHOR_EMAIL="project-loop@example.invalid",
                       GIT_COMMITTER_EMAIL="project-loop@example.invalid")

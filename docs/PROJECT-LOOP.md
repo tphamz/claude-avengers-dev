@@ -44,6 +44,8 @@ grant challenge. No agent may do it for them.
 
 `prepare` needs a clean, full (not shallow) Git root with a tracked `AGENTS.md` or
 `CLAUDE.md`. It refuses local Git filters, lazy remotes, replace refs and grafts.
+It also refuses submodules, committed or only staged, because a Git status check can
+run filter commands from a submodule's own configuration.
 It copies the history of HEAD only, with no remote, hooks or shared objects, to
 `~/.avengers-controlled/loop-<random>`.
 
@@ -55,7 +57,8 @@ actions. A file marked "not classified" must be read in full.
 
 Preparation and execution stop if an untracked file matches a discovery pattern, including files ignored by Git. Use a clean checkout with the governing rules tracked. Each policy file is limited to 256 KiB.
 
-Policy files found automatically are `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md` at any depth,
+Policy files found automatically are `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` and
+`CLAUDE.local.md` at any depth,
 `.claude/rules/`, root `BACKLOG.md` and `PLANS.md`, and Markdown, JSON, YAML or TOML
 files in the root or a first-level folder whose name contains policy, governance,
 state, status, roadmap or budget. Name rules kept elsewhere in `policy_files`.
@@ -100,7 +103,8 @@ code is checked. The operator must still review every note and commit.
 - The deadline watchdog ends the supervisor at once. A client request that is already
   running may outlive it.
 - Provider calls need macOS, native clients and subscription logins. The clients are
-  trusted, not contained. Codex may retry a request internally. See the header of
+  trusted, not contained. Codex may retry a request internally. It may also add the
+  operator's global `AGENTS.md` or `AGENTS.override.md` to a request. See the header of
   `note_provider.py` for client selection and further limits.
 - Secret detection is a pattern match. It can miss secrets, and it can freeze a
   project over harmless text such as `token: 5`.
