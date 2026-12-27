@@ -248,8 +248,17 @@ def manage(home, action, *, watchdog=False):
             require(git(repo, "rev-parse", "refs/heads/main") == p["base"], "Anchor moved")
 
         guard()
-        if action == "resume":
-            signal.unlink(missing_ok=True)
+        # Consume only the request observed on entry. A concurrent new pause wins.
+        resume_token = signal.read_bytes() if action == "resume" and signal.exists() else None
+
+        def clear_pause():
+            nonlocal resume_token
+            if resume_token is not None:
+                with fleet.locked(home / "control"):
+                    if signal.exists() and signal.read_bytes() == resume_token:
+                        signal.unlink()
+                resume_token = None
+
         verified = {}
         for index, name in enumerate(NAMES):
             guard()
@@ -258,7 +267,15 @@ def manage(home, action, *, watchdog=False):
             deps = {k: verified[k] for k in p["dependencies"][name]}
             ticket = dict(grant=digest, sequence=index + 1, graph=fleet.state_digest(contract))
             if name not in progress["started"]:
-                if signal.exists() or index >= p["missions"]:
+                if index >= p["missions"]:
+                    break
+                if resume_token is not None:
+                    require(not mission.exists() and len(progress["started"]) == index,
+                            "Unexpected mission")
+                    candidate = fleet.new_state(repo, graph(home, name), mission)
+                    require(candidate["digest"] == ticket["graph"], "Changed next candidate")
+                    clear_pause()
+                if signal.exists():
                     break
                 require(not mission.exists() and len(progress["started"]) == index,
                         "Unexpected mission")
@@ -281,15 +298,23 @@ def manage(home, action, *, watchdog=False):
                     "Grant or graph mismatch")
             if state["stage"] != "verified":
                 require(name not in progress["verified"], "Evidence regression")
-                if signal.exists():
-                    break
                 if state["stage"] == "running":
                     require(action == "recover" and all(r["status"] != "running"
                             for r in state["tasks"].values()), "Uncertain dispatch. Stop for inspection")
                     state["stage"] = "paused"
                     fleet.event(state, "project-reconciled")
+                    fleet.save(mission, state)
+                if signal.exists() and resume_token is None:
+                    break
                 require(state["stage"] != "paused" or action in ("resume", "recover"),
                         "Use resume")
+                require(state["stage"] in ("project-authorized", "paused"), "Escalated mission")
+                builder = state["tasks"][name]
+                expected = builder.get("result", {}).get("commit", builder.get("repair_head", p["base"]))
+                require(fleet.clean_head(home / name) == expected, "Changed paused candidate")
+                clear_pause()
+                if signal.exists():
+                    break
                 fleet.schedule(state, mission, adapter(home, name, guard, deps),
                                interrupted=signal.exists, project_guard=guard)
                 if state["stage"] == "paused":
@@ -303,6 +328,8 @@ def manage(home, action, *, watchdog=False):
                 progress["verified"][name] = head
                 fleet.event(progress, "technical-verification", commit=head, **ticket)
                 fleet.save(path, progress)
+        if len(verified) == p["missions"]:
+            clear_pause()
         return report(home)
 
 
@@ -332,6 +359,11 @@ def isolate():
                       GIT_CONFIG_VALUE_1="false", GIT_AUTHOR_NAME="Fixture",
                       GIT_COMMITTER_NAME="Fixture", GIT_AUTHOR_EMAIL="lab@example.invalid",
                       GIT_COMMITTER_EMAIL="lab@example.invalid")
+    if sys.platform == "darwin":
+        binary = Path(subprocess.check_output(["/usr/bin/xcrun", "--find", "git"],
+                                             timeout=10, text=True).strip()).resolve(strict=True)
+        os.environ["PATH"] = str(binary.parent) + os.pathsep + os.defpath
+        require(binary.name == "git" and shutil.which("git") == str(binary), "Unresolved Git")
     fleet.pin_history()
 
 
@@ -354,8 +386,11 @@ def main():
         require(not home.is_symlink() and home.is_dir(), "Unknown fixture")
         if args.action == "grant":
             grant(home)
-        elif args.action in ("pause", "revoke"):
-            (home / ("pause" if args.action == "pause" else "revoked")).touch(mode=0o600)
+        elif args.action == "pause":
+            with fleet.locked(home / "control"):
+                (home / "pause").write_bytes(secrets.token_bytes(16))
+        elif args.action == "revoke":
+            (home / "revoked").touch(mode=0o600)
         elif args.action != "status":
             manage(home, args.action, watchdog=True)
         print(json.dumps(report(home), indent=2))

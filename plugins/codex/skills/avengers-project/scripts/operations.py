@@ -10,7 +10,7 @@ import roadmap
 fleet, _ = roadmap._mission_modules()
 
 
-def reconcile(path, operation, request, service, authorize):
+def reconcile(path, operation, request, service, authorize, *, allow_lookup=None):
     """The caller supplies a trusted authoritative lookup and policy verifier.
 
     lookup returns ("absent", None), ("unknown", None), or ("found", receipt).
@@ -26,7 +26,13 @@ def reconcile(path, operation, request, service, authorize):
                       (operation, digest, key), "Conflicting operation")
         if record["status"] in ("confirmed", "conflict"):
             return record
-        authorize()
+        if record["status"] == "observed":
+            authorize()
+            record.update(status="confirmed")
+            fleet.save(path, record)
+            return record
+        # Read-only lookup needs its own permission when execution is revoked.
+        (authorize if allow_lookup is None else allow_lookup)()
         state, receipt = service.lookup(key)
         if state == "absent" and receipt is None:
             if record["attempts"]:
@@ -43,10 +49,12 @@ def reconcile(path, operation, request, service, authorize):
         if state == "found" and isinstance(receipt, dict):
             if (receipt.get("key") == key and receipt.get("request") == digest
                     and fleet.slug(receipt.get("id"))):
+                record.update(status="observed", remote_id=receipt["id"])
+                fleet.save(path, record)
                 authorize()
-                record.update(status="confirmed", remote_id=receipt["id"])
+                record.update(status="confirmed")
             else:
-                record.update(status="conflict")
+                record.update(status="conflict", conflicting_receipt=receipt)
         else:
             record.update(status="unknown")
         fleet.save(path, record)

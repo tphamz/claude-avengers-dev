@@ -1,10 +1,11 @@
 """Disposable lab test doubles only. No grant for a user repository."""
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch, mock_open
+from unittest.mock import Mock, patch, mock_open
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "plugins/codex/skills/avengers-project/scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -99,6 +100,67 @@ class Laboratory(unittest.TestCase):
     def interrupt(self):
         raise KeyboardInterrupt
 
+    def test_failed_resume_preserves_pause(self):
+        self.authorize()
+        pause = self.home / "pause"
+        pause.write_bytes(b"first")
+        rc.manage(self.home, "run")
+        path = self.home / "left" / "answer.txt"
+        path.write_text("dirty")
+        with self.assertRaises(f.GateError):
+            rc.manage(self.home, "resume")
+        path.unlink()
+        self.assertTrue(rc.manage(self.home, "run")["paused"])
+        self.assertFalse((self.home / "left.mission").exists())
+
+    def test_mission_pause_and_manual_executor_denial(self):
+        self.authorize()
+        original = rc.adapter
+
+        def stop_after_task(*args):
+            def run(*task):
+                result = original(*args)(*task)
+                (self.home / "pause").touch()
+                return result
+            return run
+
+        with patch.object(rc, "adapter", stop_after_task):
+            rc.manage(self.home, "run")
+        path = self.home / "left.mission"
+        state = f.load_state(path)
+        self.assertEqual(state["stage"], "paused")
+        with self.assertRaises(f.GateError):
+            f.schedule(state, path, project_guard=lambda: None)
+        with self.assertRaises(f.GateError):
+            f.schedule(state, path, lambda *a: None)
+        candidate = self.home / "left/answer.txt"
+        candidate.write_text("wrong")
+        with self.assertRaises(f.GateError):
+            rc.manage(self.home, "resume")
+        self.assertTrue((self.home / "pause").exists())
+        candidate.write_text("5\n")
+        self.assertEqual(rc.manage(self.home, "resume")["remaining"], 0)
+
+    def test_watchdog_stops_stalled_supervisor(self):
+        p = f.load_state(self.proposal)
+        p["seconds"] = 1
+        f.save(self.proposal, p)
+        self.authorize()
+        program = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import controlled as rc
+rc.isolate()
+rc.fleet.clean_head = lambda path: time.sleep(30)
+rc.manage(Path(sys.argv[2]), 'run', watchdog=True)
+"""
+        child = subprocess.run([sys.executable, "-I", "-B", "-c", program, SCRIPTS,
+                                self.home], timeout=15)
+        self.assertEqual(child.returncode, 124)
+        with self.assertRaisesRegex(f.GateError, "exhausted"):
+            rc.manage(self.home, "run")
+
     def test_expiration_and_exclusion(self):
         self.authorize()
         with f.locked(self.home / "manager"):
@@ -153,6 +215,36 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual((self.service.calls, len(self.service.effects)), (1, 1))
         with self.assertRaises(f.GateError):
             self.step("changed")
+
+    def test_receipt_persisted_before_revoked_promotion(self):
+        def success(key, request):
+            return dict(key=key, request=f.digest(request), id="remote")
+        with patch.object(self.service, "submit", side_effect=success):
+            with self.assertRaises(PermissionError):
+                operations.reconcile(self.path, "upload", "fixture", self.service,
+                                     Mock(side_effect=[None, None, PermissionError()]))
+        record = f.load_state(self.path)
+        self.assertEqual((record["status"], record["remote_id"]), ("observed", "remote"))
+        self.assertEqual(self.step()["status"], "confirmed")
+        self.assertFalse(self.service.effects)
+
+    def test_read_only_recovery_after_revocation(self):
+        self.step()
+        with self.assertRaises(PermissionError):
+            operations.reconcile(self.path, "upload", "fixture", self.service,
+                                 Mock(side_effect=PermissionError), allow_lookup=lambda: None)
+        self.assertEqual(f.load_state(self.path)["remote_id"], "fixture")
+        self.assertEqual(self.service.calls, 1)
+
+    def test_cleanup_timeout_never_implies_deletion(self):
+        self.step()
+        self.assertEqual(self.step()["status"], "confirmed")
+        cleanup = FakeService()
+        path = self.path.with_name("cleanup")
+        result = operations.reconcile(path, "cleanup", "fixture", cleanup, lambda: None)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(self.step()["remote_id"], "fixture")
+        self.assertEqual(self.service.calls, 1)
 
     def test_conflict(self):
         key = self.step()["key"]
