@@ -29,12 +29,12 @@ def smoke(provider, allow_smoke_edit=False):
             fleet.require(executable, "Claude CLI missing")
             wrapper = root / "claude"
             wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(executable)
-                               + """ --allowedTools 'Edit(test_smoke.py)' "$@"\n""")
+                               + """ --tools 'Write,Edit' --allowedTools 'Edit(test_smoke.py)' "$@"\n""")
             wrapper.chmod(0o700)
         base = fleet.clean_head(work)
         task = {"id": "smoke", "kind": "build", "role": "thor", "worktree": str(work),
                 "commit_paths": ["test_smoke.py"], "timeout": 180, "objective": "Add only test_smoke.py containing exactly the two lines below. "
-                "No other changes.\ndef test_smoke():\n    assert 2 + 2 == 4\n"}
+                "No other changes. Do not run commands. The runner checks the result.\ndef test_smoke():\n    assert 2 + 2 == 4\n"}
         graph = {"routing": {"thor": provider}, "writer_branches": {str(work): "avengers/smoke"}}
         context = {"task": task, "expected_head": base, "chain_base": base}
         original_path = os.environ["PATH"]
@@ -44,8 +44,13 @@ def smoke(provider, allow_smoke_edit=False):
             result = fleet.execute_task(graph, task, context, root / "build.log")
             fleet.require(fleet.git(work, "diff", "--name-only", base, "HEAD") == "test_smoke.py",
                           "Unexpected changed files")
-            fleet.require((work / "test_smoke.py").read_text().strip() ==
-                          "def test_smoke():\n    assert 2 + 2 == 4", "Unexpected content")
+            expected = b"def test_smoke():\n    assert 2 + 2 == 4"
+            content = subprocess.check_output(["git", "-C", str(work), "show",
+                                               result["commit"] + ":test_smoke.py"], timeout=10)
+            fleet.require(content in (expected, expected + b"\n"), "Unexpected content")
+            # Execute only the exact allowlisted bytes, never workspace imports.
+            subprocess.run([sys.executable, "-I", "-B", "-S", "-"],
+                           input=content + b"\ntest_smoke()\n", check=True, timeout=10)
             print(provider, "PASS", result["commit"])
         except Exception:
             print(provider, "FAILED. Inspect local CLI permissions and authentication.", file=sys.stderr)

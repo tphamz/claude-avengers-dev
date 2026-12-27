@@ -1,0 +1,398 @@
+{
+  "schema": 1,
+  "provenance": "local-test-doubles",
+  "trials": [
+    [
+      {
+        "mode": "serial",
+        "seconds": 1.4598,
+        "starts": 1,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      },
+      {
+        "mode": "mission",
+        "seconds": 7.484,
+        "starts": 3,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      },
+      {
+        "mode": "project",
+        "seconds": 5.728,
+        "starts": 1,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      }
+    ],
+    [
+      {
+        "mode": "mission",
+        "seconds": 6.6164,
+        "starts": 3,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      },
+      {
+        "mode": "project",
+        "seconds": 6.0464,
+        "starts": 1,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      },
+      {
+        "mode": "serial",
+        "seconds": 1.344,
+        "starts": 1,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      }
+    ],
+    [
+      {
+        "mode": "project",
+        "seconds": 5.5927,
+        "starts": 1,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      },
+      {
+        "mode": "serial",
+        "seconds": 1.4199,
+        "starts": 1,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      },
+      {
+        "mode": "mission",
+        "seconds": 6.9448,
+        "starts": 3,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      }
+    ],
+    [
+      {
+        "mode": "serial",
+        "seconds": 1.3758,
+        "starts": 1,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      },
+      {
+        "mode": "mission",
+        "seconds": 7.1214,
+        "starts": 3,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      },
+      {
+        "mode": "project",
+        "seconds": 5.756,
+        "starts": 1,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      }
+    ],
+    [
+      {
+        "mode": "mission",
+        "seconds": 6.9168,
+        "starts": 3,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      },
+      {
+        "mode": "project",
+        "seconds": 5.7204,
+        "starts": 1,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      },
+      {
+        "mode": "serial",
+        "seconds": 1.3994,
+        "starts": 1,
+        "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
+        "outputs": {
+          "left": "dc200d430bbcd444756a6d2101f811af6626ed16",
+          "right": "84d660e3fac562a902c6de313bb36b8780f2a11b",
+          "join": "022cdbf193e7b5ac9bbc7a098018afb32d0790ae"
+        },
+        "reviews": {
+          "left": [
+            "FAIL",
+            "PASS"
+          ],
+          "right": [
+            "PASS"
+          ],
+          "join": [
+            "PASS"
+          ]
+        },
+        "verified": 3
+      }
+    ]
+  ],
+  "seconds": {
+    "serial": {
+      "median": 1.3994,
+      "minimum": 1.344,
+      "maximum": 1.4598
+    },
+    "mission": {
+      "median": 6.9448,
+      "minimum": 6.6164,
+      "maximum": 7.484
+    },
+    "project": {
+      "median": 5.728,
+      "minimum": 5.5927,
+      "maximum": 6.0464
+    }
+  },
+  "provider_calls": 0,
+  "tokens": null,
+  "human_actions": null,
+  "manual_approvals": null,
+  "spend": 0
+}
