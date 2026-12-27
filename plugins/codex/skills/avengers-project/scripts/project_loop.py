@@ -474,7 +474,7 @@ def request_pause(home):
 
 def abort(code):
     try:
-        note_provider.stop_active()
+        note_provider.stop_active(final=True)
     finally:
         os._exit(code)
 

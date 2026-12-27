@@ -249,16 +249,17 @@ _active = set()
 _starting = threading.RLock()
 
 
-def stop_active():
-    """Kill running clients. Wait briefly for one that is starting, so it is not missed."""
+def stop_active(final=False):
+    """Kill running clients. Wait briefly for one that is starting, so it is not missed.
+    With final the caller exits next, so the lock is kept and no other client can start."""
     held = _starting.acquire(timeout=5)
     try:
         for proc in tuple(_active):
-            if proc.poll() is None:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+            # Even if the leader has exited: a child may still hold the output open.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
     finally:
-        if held:
+        if held and not final:
             _starting.release()
 
 

@@ -339,22 +339,26 @@ class NoteProvider(unittest.TestCase):
         def run():
             with contextlib.suppress(ValueError):
                 result.extend(broker.launch(sys.executable, ["-c", code], {}, "", 10))
-        thread = threading.Thread(target=run)
+        thread = threading.Thread(target=run, daemon=True)
         thread.start()
-        self.addCleanup(thread.join)
+        self.addCleanup(thread.join, 15)
         return thread, result
 
     def test_stop_active_kills_the_whole_process_group(self):
-        ready = self.tmp / "ready"
-        child = "import time; open(%r, 'w').close(); time.sleep(20)" % str(ready)
-        # The child holds the output pipe, so launch returns early only if the child dies too.
-        thread, result = self.start(
-            "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', %r]); time.sleep(20)" % child)
-        while thread.is_alive() and not ready.exists():
-            time.sleep(0.02)
-        broker.stop_active()
-        thread.join(5)
-        self.assertEqual(result, [-signal.SIGKILL, ""])
+        for leader, code in (("time.sleep(20)", -signal.SIGKILL), ("sys.exit()", 0)):
+            with self.subTest(leader):
+                ready = self.tmp / leader
+                child = "import time; open(%r, 'w').close(); time.sleep(20)" % str(ready)
+                # The child holds the output pipe, so launch returns early only if the child dies too.
+                thread, result = self.start("import subprocess, sys, time; "
+                                            "subprocess.Popen([sys.executable, '-c', %r]); %s" % (child, leader))
+                limit = time.monotonic() + 10
+                while time.monotonic() < limit and not (ready.exists() and (
+                        code or all(proc.poll() is not None for proc in tuple(broker._active)))):
+                    time.sleep(0.02)
+                broker.stop_active()
+                thread.join(5)
+                self.assertEqual(result, [code, ""])
 
     def test_stop_active_waits_for_a_client_that_is_starting(self):
         started, popen = threading.Event(), broker.subprocess.Popen

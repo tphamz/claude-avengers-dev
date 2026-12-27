@@ -125,5 +125,8 @@ code is checked. The operator must still review every note and commit.
 - With `core.splitIndex` set, Git may still update the modification time of the source's
   shared index file. Its bytes do not change.
 - Instruction files inside an ignored nested Git repository are not discovered.
-- Homes are never deleted automatically. If you delete a granted home, a new grant for
-  that project is refused until the old one expires. Use `revoke` before deleting.
+- Homes are never deleted automatically. Do not delete a granted home before its grant
+  expires, even if it was revoked or finished. A new grant for that project is refused
+  until then.
+- A supervisor that is killed, or stopped by its deadline or a signal, can leave
+  `note-provider-*` folders in the system's temporary folder.

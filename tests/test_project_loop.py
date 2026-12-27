@@ -247,6 +247,25 @@ class ProjectLoop(unittest.TestCase):
         self.assertEqual(ac.manage(home, "resume")["progress"], "2/2")
         self.blocked("not paused", home, "resume")
 
+    def test_pause_during_resume_is_not_lost(self):
+        home = self.ready()
+        ac.request_pause(home)
+
+        def identity():
+            self.identity.side_effect = None
+            ac.request_pause(home)
+            return self.identity.return_value
+        self.identity.side_effect = identity
+        report = ac.manage(home, "resume")
+        self.assertEqual((report["progress"], report["paused"]), ("0/2", True))
+        self.assertFalse(self.build.called)
+
+    def test_expired_grant_does_not_block_a_new_one(self):
+        first = self.ready()
+        with patch("time.time", return_value=f.load_state(first / "proposal")["expires"]):
+            second = self.ready()
+        self.assertTrue((second / "grant").exists())
+
     def test_revocation_during_a_call(self):
         home = self.ready()
         self.build.side_effect = lambda *a: (home / "revoked").touch() or "Text"
@@ -542,7 +561,7 @@ class ProjectLoop(unittest.TestCase):
     def test_watchdog_ends_a_hung_supervisor(self):
         # A separate process, because the watchdog exits without cleanup.
         code = (f"import sys, time; sys.path.insert(0, {str(SCRIPTS)!r}); import project_loop; "
-                "project_loop.note_provider.stop_active = lambda: print('clients stopped', flush=True); "
+                "project_loop.note_provider.stop_active = lambda final: print('clients stopped', flush=True); "
                 "project_loop.start_watchdog(0.1); time.sleep(10)")
         done = subprocess.run([sys.executable, "-I", "-B", "-c", code], timeout=60, stdout=subprocess.PIPE, text=True)
         self.assertEqual((done.returncode, done.stdout), (124, "clients stopped\n"))
@@ -578,6 +597,27 @@ class ProjectLoop(unittest.TestCase):
                 return True
             time.sleep(0.02)
         return False
+
+    def test_no_client_starts_after_an_abort(self):
+        code = """
+import os, sys, tempfile, threading
+sys.path.insert(0, sys.argv[1])
+import project_loop as loop
+tempfile.tempdir, leave = sys.argv[2], os._exit
+def popen(*args, **options):
+    print("client started", flush=True)
+    sys.exit()
+def slow_exit(code):
+    queued = threading.Thread(target=loop.note_provider.launch, args=("client", [], {}, "", 1), daemon=True)
+    queued.start()
+    queued.join(0.5)
+    leave(code)
+loop.note_provider.subprocess.Popen, os._exit = popen, slow_exit
+loop.abort(124)
+"""
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(SCRIPTS), str(self.tmp)],
+                              timeout=60, stdout=subprocess.PIPE, text=True)
+        self.assertEqual((done.returncode, done.stdout), (124, ""))
 
     def test_nohup_stays_in_force(self):
         code = (f"import os, signal, sys; sys.path.insert(0, {str(SCRIPTS)!r}); import project_loop; "
