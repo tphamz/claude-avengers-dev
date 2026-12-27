@@ -93,6 +93,51 @@ class SimulationTests(unittest.TestCase):
         with self.assertRaisesRegex(sim.fleet.GateError, "exhausted"):
             self.step(retry="alpha")
 
+    def test_restoring_pin_restores_failure_and_budget(self):
+        source = self.root / "alpha.py"
+        original = source.read_bytes()
+        self.step(faults={"alpha": "provider"})
+        for attempt in (1, 2):
+            source.write_text("# drift")
+            self.step()
+            source.write_bytes(original)
+            result = self.step()
+            self.assertEqual(result["reason"], "blocked")
+            self.assertEqual(result["attempts"], {"alpha": attempt, "beta": 1})
+            if attempt == 1:
+                self.step(retry="alpha", faults={"alpha": "check"})
+        with self.assertRaisesRegex(sim.fleet.GateError, "exhausted"):
+            self.step(retry="alpha")
+
+    def test_abandon_unknown_retry_preserves_exhausted_hold(self):
+        self.step(faults={"alpha": "provider"})
+        self.step(retry="alpha", faults={"alpha": "unknown"})
+        self.step("abandon")
+        self.assertEqual(self.step()["reason"], "blocked")
+        with self.assertRaisesRegex(sim.fleet.GateError, "exhausted"):
+            self.step(retry="alpha")
+
+    def test_interrupted_retry_without_receipt_remains_available(self):
+        self.step(faults={"alpha": "provider"})
+        with patch.object(sim, "dispatch", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.step(retry="alpha")
+        self.step("abandon")
+        self.assertEqual(self.step()["reason"], "blocked")
+        result = self.step(retry="alpha")
+        self.assertEqual(result["reason"], "complete")
+        self.assertEqual(result["usage"]["retries"], 1)
+
+    def test_unknown_precedes_pause(self):
+        self.step(faults={"alpha": "unknown"})
+        self.step("pause")
+        result = self.step("resume")
+        self.assertEqual(result["reason"], "unknown outcome")
+        self.assertEqual(result["eligible"], [])
+        self.assertIsNone(result["next_objective"])
+        self.step("abandon")
+        self.assertEqual(self.step("resume")["reason"], "complete")
+
     def test_unknown_never_replays(self):
         self.assertEqual(self.step(faults={"alpha": "unknown"})["reason"], "unknown outcome")
         self.assertEqual(self.step()["attempts"], {"alpha": 1})

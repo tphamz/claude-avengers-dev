@@ -29,7 +29,12 @@ only within that invocation. Known failures hold dependents. Use `--retry ID`
 once per failed contract. A changed input invalidates its consumers and descendants.
 After interruption, recover reconciles a saved receipt. For a missing receipt
 or synthetic unknown result, abandon explicitly discards the uncertain attempt
-before a separate run. Neither action implies success.
+before a separate run. Neither action implies success. A known failure stays
+held if the original inputs return. A retry without a receipt can be explicitly
+retried after abandonment. An unknown retry with a receipt consumes the
+allowance and keeps the original failure held. Use a corrected contract or
+a fresh fixture for further experiments. Resolve unknown outcomes before
+resuming paused work.
 
 From the checkout run `python3 -I -B tools/benchmark-project.py` for five
 temporary trials with two independent objectives and one join. Serial counts

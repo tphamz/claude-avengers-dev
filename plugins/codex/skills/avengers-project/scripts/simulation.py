@@ -17,7 +17,7 @@ import supervision
 fleet, planner = roadmap._mission_modules()
 ROUTES = {"defect": "thor", "review": "captain", "check": "hulk",
           "provider": "manager", "conflict": "ironman", "unknown": "reconcile"}
-KIND = "project-simulation-v1"
+KIND = "project-simulation-v2"
 
 
 def paths(root):
@@ -47,7 +47,7 @@ def checkpoint(path, state, action, **fields):
 def initial(identity, root, project_id):
     return dict(kind=KIND, identity=identity, root=str(root.resolve()), project=project_id,
                 generation=0, events=[], results={}, attempts={}, active=None,
-                retry_spent={}, paused=False, invalidated=[], retries=0)
+                failures={}, retry_spent={}, paused=False, invalidated=[], retries=0)
 
 
 def snapshot(root, request):
@@ -121,6 +121,16 @@ def reconcile(path, state):
     record = dict(intent=intent, receipt=fleet.digest(receipt), outcome=outcome,
                   owner=ROUTES.get(outcome), trace=trace)
     key = intent["objective"]
+    # Only a reconciled retry consumes the allowance. A synthetic unknown
+    # receipt counts, but cannot erase the earlier known failure.
+    signature = intent["signature"]
+    if intent["retry"]:
+        state["retry_spent"][signature] = key
+        state["retries"] += 1
+    if outcome == "simulated":
+        state["failures"].pop(signature, None)
+    elif outcome != "unknown":
+        state["failures"][signature] = outcome
     state["results"][key] = record
     state["active"] = None
     checkpoint(path, state, "receipt", objective=key, outcome=outcome, receipt=record["receipt"])
@@ -142,6 +152,10 @@ def inspect_results(path, state, items, signatures):
             done.add(key)
         else:
             held[key] = record["outcome"]
+    # Invalidation drops the latest row, never a contract's failure hold.
+    for key, signature in signatures.items():
+        if signature in state["failures"]:
+            held.setdefault(key, state["failures"][signature])
     return done, held, stale
 
 
@@ -230,10 +244,10 @@ def manage(root, request_path, action, limit=3, faults=None, retry=None):
             key = plan["selected"]
             if state["active"]:
                 reason = "recovery required"
-            elif state["paused"] or signal.exists():
-                reason = "paused"
             elif unknown:
                 reason = "unknown outcome"
+            elif state["paused"] or signal.exists():
+                reason = "paused"
             elif not key:
                 reason = "complete" if len(done) == len(items) else "blocked"
             elif action in ("status", "recover"):
@@ -241,11 +255,10 @@ def manage(root, request_path, action, limit=3, faults=None, retry=None):
             elif used >= limit:
                 reason = "limit"
             else:
-                if retry:
-                    fleet.require(key == retry, "Retry target unavailable")
-                    state["retry_spent"][signatures[key]] = key
-                    state["retries"] += 1
-                    retry = None
+                signature = signatures[key]
+                fleet.require((signature in state["failures"]) == bool(retry)
+                              and (not retry or (key == retry and signature not in state["retry_spent"])),
+                              "Invalid retry admission")
                 graph = plan["graph"]
                 fault = faults.get(key)
                 fleet.require(fault != "conflict" or any(t["kind"] == "integrate" for t in graph["tasks"]),
@@ -253,9 +266,10 @@ def manage(root, request_path, action, limit=3, faults=None, retry=None):
                 attempt = state["attempts"].get(key, 0) + 1
                 state["attempts"][key] = attempt
                 state["active"] = dict(objective=key, attempt=attempt, revision=revision,
-                    signature=signatures[key], graph=fleet.digest(graph), fault=fault,
+                    signature=signature, retry=bool(retry), graph=fleet.digest(graph), fault=fault,
                     generation=state["generation"] + 1, dependencies=items[key]["requires"])
                 checkpoint(path, state, "intent", objective=key, attempt=attempt)
+                retry = None
                 used += 1
                 dispatch(path, state["active"], graph)
                 reconcile(path, state)
@@ -277,6 +291,7 @@ def markdown(result):
               "Blocked: " + (", ".join(result["blocked"]) or "none"),
               "Stale: " + (", ".join(result["stale"]) or "none"),
               "Active: " + (result["active"] or {}).get("objective", "none"),
+              *[f"- {key}: {', '.join(reasons)}" for key, reasons in result["blocked"].items()],
               "", "| Objective | Attempt | Simulated outcome | Escalate to |",
               "|---|---:|---|---|"]
     for key, row in sorted(result["results"].items()):
