@@ -87,11 +87,15 @@ def _supervision(request, objectives, issues):
         if mode == "milestone":
             _require(milestones, "Milestone supervision needs milestones")
             checkpoints = sorted(milestones)
-        elif mode == "human-in-the-loop":
-            checkpoints = sorted(objectives)
+        else:
+            # Never silently discard a gate the operator named.
+            _require(not milestones, "Milestones require milestone supervision")
+            if mode == "human-in-the-loop":
+                checkpoints = sorted(objectives)
+    # Strictest policy until the audit is verified. See _evaluate.
     return {"requested_mode": mode, "requested_checkpoints": checkpoints,
             "effective_mode": "human-in-the-loop", "checkpoints": sorted(objectives),
-            "execution_authorized": False, "restrictions": []}
+            "execution_authorized": False, "restrictions": [], "policy_review": []}
 
 
 def _resources(values, fleet):
@@ -180,6 +184,70 @@ def plan(request, inventory, audit, *, root):
     return _evaluate(request, inventory, audit, root, set(), {})
 
 
+GATES = (
+    "separate operator approval of the exact Fleet mission",
+    "independent review of the exact commit",
+    "passing acceptance checks",
+    "final operator acceptance",
+    "native project and workflow gates",
+)
+ACTIONS = {
+    "policy_review": "Review the grouped source lines against the governing policy and prior decisions. "
+                     "Keep stricter gates. Ask the owner only for unresolved decisions requiring their authority. "
+                     "Reassess after any authorized change. Only the manual preview is available during review.",
+    "checkpoint": "Ask the owner for the routine checkpoint on the listed objective before further planning.",
+    "blocked": "Resolve issues and blocked evidence, then reassess.",
+    "ready_dry_plans": "Inspect the listed dry plans locally in order. No routine checkpoint applies to them. "
+                       "This is not permission to run them.",
+}
+
+
+def prepare(request, inventory, audit, *, root):
+    """Add an ordered local batch of dry graphs to plan(). Nothing is dispatched."""
+    result = plan(request, inventory, audit, root=root)
+    policy = result["supervision"]
+    packages = {item["id"]: item["package"] for item in request["objectives"]}
+    # A finding is a source location, not a separate request for a human decision.
+    groups = {}
+    for row in policy["policy_review"]:
+        key = row["label"], row["category"]
+        groups.setdefault(key, {}).setdefault(row["source"], []).append(row["line"])
+    batch = []
+    stopped = None
+    if result["issues"]:
+        reason = "blocked"
+    elif policy["policy_review"]:
+        reason = "policy_review"
+    else:
+        reason = "blocked" if result["blocked"] else "all_planned"
+        _, planner = _mission_modules()
+        for oid in result["eligible"]:
+            if oid in policy["checkpoints"]:
+                reason, stopped = "checkpoint", oid
+                break
+            try:
+                graph = (deepcopy(result["graph"]) if oid == result["selected"]
+                         else _compile(packages[oid], planner))
+            except ValueError:
+                # The first eligible package already compiled in plan().
+                reason, stopped = "invalid_package", oid
+                break
+            batch.append({"objective": oid, "graph": graph})
+    if batch:
+        action, targets = "ready_dry_plans", [row["objective"] for row in batch]
+    elif reason in ("policy_review", "checkpoint"):
+        action, targets = reason, [stopped] if stopped is not None else []
+    else:
+        action, targets = "blocked", sorted(result["blocked"])
+    result["planning"] = {
+        "review_groups": [{"label": label, "category": category, "lines_by_source": sources}
+                          for (label, category), sources in sorted(groups.items())],
+        "scope": "local dry planning only", "execution_authorized": False, "batch": batch,
+        "next_action": {"kind": action, "objectives": targets, "instruction": ACTIONS[action]},
+        "stop": {"reason": reason, "objective": stopped}, "gates": list(GATES)}
+    return result
+
+
 def _evaluate(request, inventory, audit, root, completed, held):
     """Only the offline simulator supplies reconciled synthetic dependencies."""
     _fields(request, "version id sources objectives", "request", ("supervision",))
@@ -252,6 +320,13 @@ def _evaluate(request, inventory, audit, root, completed, held):
              "label": label, "category": row["category"]}
             for label in audit_check.CATEGORIES for row in audit[label]
         ]
+        # Routine checkpoints follow the owner's mode. Conflicts and unresolved
+        # clauses are a separate hold that no mode can clear.
+        supervision.update(
+            effective_mode=supervision["requested_mode"],
+            checkpoints=list(supervision["requested_checkpoints"]),
+            policy_review=[dict(row) for row in supervision["restrictions"]
+                           if row["label"] in ("conflicts", "unresolved")])
     if issues:
         for oid in objectives:
             blocked.setdefault(oid, []).extend(issues)

@@ -108,8 +108,44 @@ class FactoryTests(unittest.TestCase):
             self.data["supervision"] = dict(mode=mode, milestones=["demo"] if mode == "milestone" else [])
             policy = self.init(self.base / mode, mode)["supervision"]
             self.assertEqual(policy["requested_mode"], mode)
-            self.assertEqual(policy["effective_mode"], "human-in-the-loop")
+            self.assertEqual(policy["effective_mode"], mode)
             self.assertFalse(policy["execution_authorized"])
+        self.data["supervision"] = dict(mode="autonomous", milestones=["demo"])
+        self.init(self.base / "discarded", ok=False)
+        self.assertFalse((self.base / "discarded").exists())
+
+    def test_generated_profile_matches_policy(self):
+        raw = self.source.read_bytes()
+        clean = b"Private marker XYZZY."
+        # The original rule conflicts with every mode except human-in-the-loop.
+        for name, text, mode, kind, batch in (
+                ("held", raw, "autonomous", "policy_review", []),
+                ("held-milestone", raw, "milestone", "policy_review", []),
+                ("human", raw, "human-in-the-loop", "checkpoint", []),
+                ("milestone", clean, "milestone", "checkpoint", []),
+                ("free", clean, "autonomous", "ready_dry_plans", ["demo"])):
+            with self.subTest(name=name):
+                self.source.write_bytes(text)
+                self.obj["inputs"]["rules"] = hashlib.sha256(text).hexdigest()
+                self.data["supervision"] = dict(
+                    mode=mode, milestones=["demo"] if mode == "milestone" else [])
+                output = self.base / name
+                result = self.init(output, mode)
+                self.assertEqual(json.loads((output / "roadmap.json").read_text()), result)
+                self.assertEqual(result["selected"], "demo")
+                self.assertTrue(result["manual_dry_run"])
+                planning = result["planning"]
+                self.assertEqual([row["objective"] for row in planning["batch"]], batch)
+                self.assertEqual(planning["next_action"]["kind"], kind)
+                agent = (output / "AGENT.md").read_text()
+                self.assertIn(f"Effective supervision: {mode}.", agent)
+                self.assertIn(f"Next action: {kind}. {planning['next_action']['instruction']}", agent)
+                self.assertIn("Routine checkpoints (objective IDs): "
+                              + ("none." if mode == "autonomous" else '["demo"].'), agent)
+                self.assertEqual("Policy review required" in agent, kind == "policy_review")
+                self.assertEqual("rules:2" in agent, kind == "policy_review")
+                for gate in planning["gates"]:
+                    self.assertIn(gate, agent)
 
     def test_existing_and_symlinked_outputs_blocked(self):
         self.init(self.output)
