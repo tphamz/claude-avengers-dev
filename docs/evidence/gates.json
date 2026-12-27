@@ -1,0 +1,65 @@
+{
+  "source": "4376b45",
+  "providers": {
+    "codex": {
+      "provider": "codex",
+      "base": "d32a80ac578510fbc6ce36775cd2936aa6ac4d32",
+      "candidate": "817389348dcae44ee5138132cf07fcaf7eaf4000",
+      "sha256": "084337218072ccc35d8f926f3013f9cd3de142c837e4f256b404b55d0d579497",
+      "reviews": [
+        {
+          "commit": "d32a80ac578510fbc6ce36775cd2936aa6ac4d32",
+          "verdict": "FAIL"
+        },
+        {
+          "commit": "817389348dcae44ee5138132cf07fcaf7eaf4000",
+          "verdict": "PASS"
+        }
+      ],
+      "elapsed": 11.974,
+      "tokens": null,
+      "cost": null
+    },
+    "claude": {
+      "provider": "claude",
+      "base": "30d187e85e567949f46da12ce3da8e93232bee4d",
+      "candidate": "dfc801ccfc8c48e68c38414e847466f428909e3d",
+      "sha256": "3ec5bda3780b1bc708e141e1779187723394878a77b88991a38217da235e4d6f",
+      "reviews": [],
+      "elapsed": 3.9,
+      "tokens": null,
+      "cost": null
+    }
+  },
+  "admissions": {
+    "provenance": "historical signed records, different workloads",
+    "attempts_by_mission": [
+      [
+        1,
+        1,
+        1
+      ],
+      [
+        1,
+        1,
+        1
+      ],
+      [
+        2,
+        2,
+        1
+      ]
+    ],
+    "order": [
+      "build",
+      "review",
+      "check"
+    ],
+    "manual_approval_events": 3,
+    "project_grants": 1,
+    "manual_acceptances": 3,
+    "project_acceptances": 0,
+    "human_actions": null,
+    "identical_workloads": false
+  }
+}

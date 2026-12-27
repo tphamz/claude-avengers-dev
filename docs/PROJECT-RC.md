@@ -63,3 +63,9 @@ A persisted intent precedes submission. Unknown outcomes require lookup,
 conflicts stop, and a retry after confirmed absence requires a deduplicating
 adapter and renewed policy validation. No automatic cleanup or general
 exactly-once guarantee is provided.
+
+## Lab v2
+
+The [release gate follow-up](V3-GATES.md) describes numeric worker isolation,
+the Linux libseccomp dependency, grant invalidation and the new live trial.
+Use the original version for historical v1 evidence. Never transfer grants.

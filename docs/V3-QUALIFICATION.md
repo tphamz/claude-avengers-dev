@@ -1,5 +1,6 @@
 # Avengers Dev 3.0 qualification
 
+See the [release gate follow-up](V3-GATES.md) for later evidence.
 **Release decision — hold.** This is an evidence package for the controlled RC.
 The current manifests, manual Fleet gates and existing installations are unchanged.
 No project grant for arbitrary code or real providers is enabled. Do not tag a
