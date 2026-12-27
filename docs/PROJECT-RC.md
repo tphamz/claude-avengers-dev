@@ -1,6 +1,7 @@
 # Controlled Project Agent RC
 
-This experimental POSIX lab is the only project-authorized execution surface.
+This experimental POSIX lab only authorizes arithmetic fixtures. The separate
+[project loop](PROJECT-LOOP.md) uses a different grant and storage namespace.
 Use a trusted checkout, system Git, Python 3.9+ and a private local account.
 No existing repository, imported plan, paid provider, shell command, external
 service or production target is eligible. The alpha planner and beta simulation

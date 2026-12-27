@@ -60,8 +60,8 @@ The reviewer is fresh, requests `--sandbox read-only`, uses a JSON output schema
 ## Improvements and milestones
 
 1. **This PR:** additive local Codex plugin, Tony and Captain skills, structured mission gate, durable atomic state, file lock, exact commit evidence, fixed review budget, executable tests, human completion. Retain native Claude review and approvals; do not replace them.
-2. **Next PR:** real CLI integration fixture, typed dispatch result, provider registry, explicit Claude adapter using supported permission and output modes; no headless approvals that bypass native plan gate. Automate handoffs only after smoke tests. Implement a per-worktree lease, subprocess-tree cleanup, policy-controlled tool access, immutable evidence records and resilient environment retry separate from review retries.
-3. **Follow-up:** Codex-only parity by adapting skills and agent definitions, shared canonical context, explicit capability matrix; test all legacy Claude flows before extraction. Add optional AI/MLOps equipment (model licensing, GPU cost gates, inference smoke tests, artifact provenance, human visual QA) after hybrid reliability.
+2. **Next PR:** real CLI integration fixture, typed dispatch result, explicit Claude adapter using supported permission and output modes; no headless approvals that bypass native plan gate. Automate handoffs only after smoke tests. Implement a per-worktree lease, subprocess-tree cleanup, policy-controlled tool access, immutable evidence records and resilient environment retry separate from review retries.
+3. **Follow-up:** Codex-only parity, the provider registry, shared context and the capability matrix are now tracked in [Provider independence](PROVIDER-INDEPENDENCE.md). Test all legacy Claude flows before extraction. Add optional AI/MLOps equipment (model licensing, GPU cost gates, inference smoke tests, artifact provenance, human visual QA) after hybrid reliability.
 4. **Outer improvement loop:** collect per-mission attempts, elapsed time, check outcomes, human intervention, confirmed defects and provider-reported token/cost metrics where available. Review trends, propose changes to skills/guards/tests, run held-out fixtures and compare against baseline. Require human approval before deploying changes to harness rules. Never self-edit permissions or spend limits. Avoid treating model verdicts as ground truth; record independent verification and false positives.
 
 ## Claude review checklist
@@ -70,7 +70,7 @@ The reviewer is fresh, requests `--sandbox read-only`, uses a JSON output schema
 - Verify actual `codex exec` schema, sandbox, credentials, output file behavior, no write access for external Captain and no unexpected API billing.
 - Test clean pass, malformed response, missing CLI, stale commit, dirty tree, failed test, interruption, concurrent runner, review retry exhaustion, and unauthorized approval attempts; distinguish gate guarantees from human conventions.
 - Review path handling, subprocess timeout/child cleanup, Git hooks/config, state tampering and ignored files. Confirm no agent can access production credentials. Treat any missing permission enforcement as a blocker for unattended runs.
-- Measure a small two-provider mission before refactoring existing workflows. Confirm no push or merge is performed by the runner. Do not start Manga2Anime GPU provisioning yet.
+- Measure a small two-provider mission before refactoring existing workflows. Confirm no push or merge is performed by the runner. Do not start GPU provisioning yet.
 
 ## Graph pilot (expanded patch)
 

@@ -2,9 +2,228 @@
 
 [![tests](https://github.com/tphamz/claude-avengers-dev/actions/workflows/tests.yml/badge.svg)](https://github.com/tphamz/claude-avengers-dev/actions/workflows/tests.yml)
 
-An Avengers-themed agentic workflow plugin for Claude Code. Avengers, assemble!
+Avengers Dev coordinates planning, implementation and independent review. Use Claude Code for the native workflows, Codex for portable mission skills, or both for a hybrid Fleet graph.
+
+[Architecture](#architecture) · [Install](#installation) · [Native workflows](#native-workflows) · [Project planning](#project-planning) · [Single mission](#single-mission) · [Fleet](#fleet-execution) · [Project loop](#project-loop) · [Skills](#skills)
+
+## Architecture
+
+The plugin supplies reusable tools. Each project owns its instructions, backlog, budget and decisions about who can authorize work. Expand the diagrams below to follow a feature step by step.
+
+```mermaid
+flowchart TB
+    C["Claude Code"] --> N["Native skills and hooks"]
+    C --> P["Project Agent Factory"]
+    X["Codex"] --> P
+    X --> F["Fleet graph runner"]
+    C --> F
+    R["Project instructions and objectives"] --> P
+    P --> D["Private profile and dry plans"]
+    D -.->|Separate graph approval| F
+    F --> E["Commit evidence and checks"]
+    N --> S["Specs, tasks and session state"]
+```
+
+| If you want to… | Claude Code | Codex | Result |
+|---|---|---|---|
+| Develop from a specification | `/avengers-dev:sdd` or `/avengers-dev:bmad` | Claude Code only today, planned for Codex | Reviewed change and updated artifacts |
+| Plan a project | `/avengers-dev:avengers-project` | `avengers-project` | Private `AGENT.md` and eligible dry plans |
+| Plan or review a particular change | IronMan coordinates the crew | `tony-stark` or `captain-review` | Proposed work packages or findings on a commit range |
+| Schedule independent work | `/avengers-dev:avengers-fleet` | `avengers-mission` | A graph with separate worktrees and evidence |
+| Run a bounded series of research notes | `avengers-project` | `avengers-project` | One private text candidate per objective. Live runs require both clients. |
+
+[Provider independence](docs/PROVIDER-INDEPENDENCE.md) shows what works in each mode and what is planned.
+
+**Example.** A change needs an API and a client. If the contract is already fixed, Fleet can schedule both builds independently. If the client needs the API result, declare the dependency. The client then waits for the API commit to pass review and checks. A separate integration candidate tests the combined result.
+
+### Native workflows
+
+Claude Code keeps the native routes sequential. Vision conducts the spec workflow. The selected track determines which artifacts the crew prepares.
+
+<details>
+<summary>Native SDD and BMAD tracks</summary>
+
+```mermaid
+flowchart TD
+    A["SDD change"] --> Q["Quick · OpenSpec proposal and tasks"]
+    A --> S["Standard · OpenSpec scenarios"]
+    S --> H["Captain hardens specs · Hulk checks readiness"]
+    H --> G["Design approval"]
+    G --> T["Thor writes failing tests"]
+    T --> B["Thor implements"]
+    Q --> B
+    B --> V["Captain verifies and reviews"]
+    V -->|Accepted change| O["Archive deltas into living specs"]
+    A -->|Full| M["BMAD full track"]
+    M --> D["PRD, architecture, epics and stories"]
+    D --> U["Design approval"]
+    U --> W["Story implementation and review"]
+```
+
+</details>
+
+Use [SDD](#spec-driven-development-sdd) for a focused change. Invoke [BMAD](skills/bmad/SKILL.md) directly for its quick, standard or full track. Native approval gates still apply.
+
+### Project planning
+
+<details>
+<summary>How supervision affects planning</summary>
+
+```mermaid
+flowchart TD
+    A["Selected instructions and current evidence"] --> B["Audit rules and prerequisites"]
+    M["Owner selects supervision mode"] --> B
+    B -->|Conflict or unknown rule| C["Show the source lines for review"]
+    C -->|Project resolves the conflict| B
+    B -->|Eligible objective| D{"Checkpoint due?"}
+    D -->|Yes| E["Stop for the owner"]
+    D -->|No| F["Compile dry plans in priority order"]
+    F --> G["Private profile and next action"]
+```
+
+</details>
+
+Human-in-the-loop pauses planning at each objective. Milestone mode pauses at named objectives. Autonomous mode removes routine planning pauses. All three honor project restrictions. A dry plan cannot unlock a dependent task, issue a grant or start a provider. See [Project Agent Factory](docs/PROJECT-AGENT.md).
+
+### Single mission
+
+For one candidate, the [mission harness](plugins/codex/skills/avengers-mission/SKILL.md) records a handoff between two clients. The operator starts Claude Code interactively. The harness can run an independent Codex review from an authorized terminal.
+
+<details>
+<summary>Single-mission review and acceptance</summary>
+
+```mermaid
+flowchart TD
+    A["Tony proposes scope and checks"] --> B["Operator approves the digest"]
+    B --> C["Claude Code builds and reviews internally"]
+    C --> D["Record clean candidate commit"]
+    D --> E["Fresh read-only Codex review"]
+    E -->|Pass| F["Run approved checks against that commit"]
+    F -->|Pass| G["Operator accepts the exact result"]
+    E -->|Findings| H{"Attempts left?"}
+    F -->|Failure| H
+    H -->|Yes| C
+    H -->|No| I["Escalate with evidence"]
+```
+
+</details>
+
+The single-mission harness allows up to three review attempts. Fleet below has its own graph-specific limits.
+
+### Fleet execution
+
+The planner compiles explicit work packages. The operator reviews the normalized graph, pinned base, writer paths, routing, checks and limits. The scheduler starts ready work only when all required slots and resources are available.
+
+<details>
+<summary>Two parallel builds and integration</summary>
+
+```mermaid
+flowchart TD
+    A["Approved graph and base commit"] --> S["Scheduler"]
+    S --> B["Build API in worktree A"]
+    S --> C["Build client in worktree B"]
+    B --> D["Independent review A"]
+    C --> E["Independent review B"]
+    D --> F["Run checks on commit A"]
+    E --> G["Run checks on commit B"]
+    F -->|Pass| I["Merge verified commits in integration worktree"]
+    G -->|Pass| I
+    I --> R["Review and check integration commit"]
+    R -->|Pass| O["Operator inspects evidence and accepts"]
+```
+
+</details>
+
+The diagram shows a successful two-build graph. A single build skips integration. Fleet can route work through Claude, Codex or a mix. The graph controls concurrency and each writer owns its worktree. Acceptance leaves publication and merging to the authorized operator.
+
+#### Review, repair and recovery
+
+<details>
+<summary>Repair decisions and escalation</summary>
+
+```mermaid
+flowchart TD
+    B["Builder commits a candidate"] --> R["Review the pinned range"]
+    R -->|Pass| C["Run the approved check"]
+    C -->|Pass| V["Verified commit releases dependents"]
+    R -->|Finding| D{"Eligible local repair and attempts left?"}
+    C -->|Failure| H{"Check repair enabled and attempts left?"}
+    D -->|Yes| B
+    H -->|Yes| B
+    D -->|No| S["Stop and escalate"]
+    H -->|No| S
+```
+
+</details>
+
+A repair gets a new review against the original review base. Ambiguous or upstream findings escalate. Fleet records attempts and commit evidence before advancing. After an interruption, inspect [Fleet recovery](docs/FLEET.md) before retrying. A session checkpoint cannot reconstruct a missing mission record.
+
+### Project loop
+
+This experimental path handles **engineering notes only**. A separate terminal grant binds a finite backlog, source revision, policy files, providers and limits. The supervisor generates each graph after the previous result verifies.
+
+<details>
+<summary>Project loop sequence</summary>
+
+```mermaid
+sequenceDiagram
+    actor O as Operator
+    participant L as Project loop
+    participant F as Fleet
+    participant B as Codex
+    participant R as Claude
+    O->>L: Grant fixed scope
+    loop While an authorized objective remains
+        L->>L: Recheck grant and limits
+        L->>F: Next graph
+        F->>B: Request note
+        B-->>F: Return text
+        F->>R: Review commit
+        R-->>F: Return verdict
+        alt Review and trusted file check pass
+            F-->>L: Save evidence
+        else Failure or uncertain dispatch
+            F-->>L: Freeze
+        end
+    end
+    L-->>O: Present results for manual acceptance
+```
+
+</details>
+
+One to eight objectives run serially in a private clone. The supervisor never executes generated text or writes back to the source. Use `pause` to finish the current mission before stopping. Revocation blocks further work at the next guard. A provider request already sent may still finish. See [limits and recovery](docs/PROJECT-LOOP.md).
+
+### Session state and documentation
+
+<details>
+<summary>Session and workstation data flow</summary>
+
+```mermaid
+flowchart TD
+    A["Claude session starts"] --> B{"Project in scope?"}
+    B -->|Yes| C["Load persona and project rules"]
+    B -->|No| D["Skip persona injection"]
+    C --> E["Work session"]
+    E --> F["Checkpoint captures tasks and next steps"]
+    F --> G["Resume from a selected checkpoint"]
+    E --> H["Inspect the session log"]
+    E --> I["OpenSpec and BMAD artifacts"]
+    I --> J{"External workstation configured?"}
+    J -->|Yes| K["Follow project links to the markdown workspace"]
+    J -->|No| L["Keep artifacts in the project"]
+```
+
+</details>
+
+The [workstation](#md-workstation) changes where documents live. [Session tools](#skills) preserve context. Fleet maintains its own authenticated mission records. The optional tracker uses a separate shared Artifact database.
 
 ## Installation
+
+### Codex
+
+Use the [local marketplace instructions](docs/HYBRID-HARNESS.md) to install the [Codex package](plugins/codex). The package includes four skills and the shared Python runtime. Claude Code session hooks stay in Claude Code.
+
+### Claude Code
 
 Avengers Dev installs as a Claude Code **plugin**. Install it through the plugin
 system — **do not hand-edit `settings.json`**. The marketplace `source` schema is
@@ -87,6 +306,24 @@ read, the scope is unknown: the banner still prints with a note, but the persona
 is not injected and the post-compaction rules are not re-injected. The
 `Avengers plugin root:` line prints in every case, because agents read it.
 Changes take effect at the next session start.
+
+### Paired reviewers
+
+<details>
+<summary>Message routing decisions</summary>
+
+```mermaid
+flowchart TD
+    A["Agent message"] --> B{"Valid hook input?"}
+    B -->|No| X["Deny"]
+    B -->|Yes| C{"Main session?"}
+    C -->|Yes| P["Allow"]
+    C -->|No| D{"Target is main or registered partner?"}
+    D -->|Yes| P
+    D -->|No| X
+```
+
+</details>
 
 **Paired-reviewer guard.** The plugin also installs a PreToolUse hook
 (`scripts/sendmessage-guard.sh`) on the agent messaging tool. It restricts
@@ -258,6 +495,23 @@ exclude lines and directory grant, and keeps the workstation contents.
 
 ## Equipment System
 
+Equipment adds role-specific instructions. It cannot authorize tool access or expand a mission.
+
+<details>
+<summary>Equipment selection example</summary>
+
+```mermaid
+flowchart TD
+    A["Choose a task"] --> B["Select a role"]
+    B --> C["Load equipment instructions"]
+    C --> D["Apply within approved scope"]
+    B -.-> E["Example · Captain"]
+    E -.-> F["Security lens"]
+    F -.-> G["Review the candidate for security issues"]
+```
+
+</details>
+
 | Agent      | Equipment | Available                                              |
 | ---------- | --------- | ------------------------------------------------------ |
 | Captain    | Lenses    | `security`, `performance`, `ui-ux`, `adversarial`      |
@@ -268,7 +522,7 @@ exclude lines and directory grant, and keeps the workstation contents.
 
 ## Skills
 
-All skills are namespaced — invoke as `/avengers-dev:<name>`:
+In Claude Code, invoke skills as `/avengers-dev:<name>`:
 
 - **`/avengers-dev:avengers-init`** - Activate the persona + orchestration rules in a project
 - **`/avengers-dev:avengers-workstation [status|set|root|migrate|unlink]`** - External md workstation for Avengers + BMAD + OpenSpec markdown
@@ -281,6 +535,15 @@ All skills are namespaced — invoke as `/avengers-dev:<name>`:
 - **`/avengers-dev:avengers-vibes`** - Avengers-themed spinner verbs
 - **`/avengers-dev:tracker`** - Live project progress board: one shared claude.ai Artifact page whose items, status, log and progress live in the artifact's database
 
+### Additional Claude Code tools
+
+| Skill | How it works |
+|---|---|
+| `avengers-rules`, `enable-ironman`, `disable-ironman` | Manage Markdown rules loaded for a project and switch the persona on or off. |
+| `equip-lens`, `equip-toolbelt`, `equip-goggles`, `equip-gadget`, `equip-scheme` | Load the selected [equipment](#equipment-system) instructions for the corresponding role. |
+| `git-workflow` | Toggle project instructions for branches, commit messages and pre-commit checks. |
+| `debug-session` | Read a Claude Code debug log and report clean, partial or failed execution. |
+
 Type `/avengers-dev:` in the prompt to browse the full list.
 
 ## Development
@@ -291,12 +554,15 @@ Run the tests from the plugin root with `python3 -m unittest discover -s tests -
 `tools/` holds dev-only tooling, such as `tools/make-debug-fixture.py` for building
 a debug-session fixture. It is not part of the plugin surface.
 
-## Project Agent Factory (alpha)
+## Project Agent Factory and validation
 
 Use `/avengers-dev:avengers-project` in Claude Code or the `avengers-project` skill in Codex.
 [Project onboarding](docs/PROJECT-AGENT.md) covers inputs, private bundle creation and supervision limits.
 [Offline beta simulation](docs/PROJECT-SIMULATION.md) exercises roadmap recovery with synthetic results.
 [Controlled RC lab](docs/PROJECT-RC.md) exercises bounded grants on disposable Git fixtures.
+[Project loop](docs/PROJECT-LOOP.md) describes the separate, bounded research workflow.
+[Inference broker](docs/INFERENCE-BROKER.md) tests a fixed arithmetic task with an isolated worker.
+[Containment checks](docs/PROJECT-CONTAINMENT.md) document the tested execution boundary.
 [3.0 qualification](docs/V3-QUALIFICATION.md) records benchmark results, migration steps and open release gates.
 
 ## Experimental hybrid graph harness

@@ -163,3 +163,21 @@ exact-commit verification, resource limits and final acceptance are mandatory.
 ---
 
 *"Avengers, assemble!" - Tony Stark*
+
+## Provider independence
+
+Do not add a second copy of a workflow rule. Until the shared core exists, extend the
+existing source. No feature may require a second provider unless hybrid was chosen.
+See [docs/PROVIDER-INDEPENDENCE.md](docs/PROVIDER-INDEPENDENCE.md).
+
+## Standalone plugin boundary
+
+Before design and again before merge, identify which repository owns each change.
+Keep reusable execution, policy validation and provider adapters here. Consumer
+names, repository layout requirements, workflows, budgets, prompts and backlogs
+belong in the consuming repository. Accept bounded declarative data only.
+Project data cannot grant permissions or install executable hooks.
+
+For project skill changes, exercise both packaged entry points with unrelated
+repositories and different instruction layouts. Check that grants cannot transfer
+between them. Review the diff for consumer assumptions even when CI passes.

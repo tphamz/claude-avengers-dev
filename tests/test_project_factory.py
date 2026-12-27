@@ -70,7 +70,7 @@ class FactoryTests(unittest.TestCase):
             self.assertTrue(path.startswith(prefix))
             self.assertEqual((base / path[len(prefix):]).resolve(), self.script.resolve())
             if prefix:
-                workflow = text.split("\n1. ", 1)[1]
+                workflow = text.split("\n1. ", 1)[1].replace(prefix + "plugins/codex/skills/avengers-project/", "")
             else:
                 self.assertEqual(workflow, text.split("\n1. ", 1)[1])
 
