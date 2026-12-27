@@ -503,6 +503,64 @@ class FleetTests(unittest.TestCase):
             blocked = subprocess.run(cmd + ["run"], capture_output=True, text=True)
             self.assertIn("holds the lock", blocked.stderr)
 
+    def test_project_cells_repair_then_integrate(self):
+        self._project_cells(False)
+
+    def test_project_cell_denial_blocks_merge(self):
+        self._project_cells(True)
+
+    def _project_cells(self, invalidate):
+        """Real Fleet scheduling, commits and merges. No provider or user authorization."""
+        helper = Path(__file__).with_name("project_gate.py").resolve()
+        spec = importlib.util.spec_from_file_location("project_gate", helper)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        labels, spans, timeline = (self.worktree(n) for n in ("labels", "spans", "timeline"))
+        tasks = (self.chain("labels", labels) + self.chain("spans", spans)
+                 + self.chain("timeline", timeline, "integrate", ["labels-check", "spans-check"]))
+        for task in tasks:
+            if task["kind"] == "check":
+                task["argv"] = [sys.executable, "-I", "-B", str(helper), task["target"]]
+        state = self.state(tasks)
+        barrier = threading.Barrier(2)
+
+        def fixture(graph, task, ctx, log):
+            work = Path(task["worktree"])
+            if task["kind"] == "review":
+                if task["target"] == "spans" and gate.is_defect(work):
+                    return failing(finding("spans.py", 4))
+                return PASS
+            self.assertEqual(task["kind"], "build")
+            node = task["id"]
+            if "repair" not in ctx:
+                barrier.wait(timeout=10)
+            data = gate.candidate(node, "repair" in ctx)
+            if invalidate and node == "labels":
+                data += b"# unverified change\n"
+            (work / (node + ".py")).write_bytes(data)
+            self.run_git(work, "add", "--", node + ".py")
+            self.run_git(work, "commit", "-qm", node)
+            return "fixture"
+
+        with patch.object(fleet, "agent_call", side_effect=fixture):
+            fleet.schedule(state, self.state_path)
+        records = fleet.load_state(self.state_path)["tasks"]
+        self.assertGreaterEqual(state["peak_concurrency"], 2)
+        self.assertEqual(records["labels"]["attempts"], 1)
+        self.assertEqual(records["spans"]["attempts"], 2)
+        self.assertEqual(records["spans-review"]["attempts"], 2)
+        self.assertEqual(records["spans-check"]["status"], "passed")
+        if invalidate:
+            self.assertEqual(state["stage"], "escalated")
+            self.assertEqual(records["labels-check"]["status"], "failed")
+            self.assertEqual(records["timeline"]["attempts"], 0)
+            self.assertEqual(self.run_git(timeline, "rev-parse", "HEAD"), self.run_git(self.repo, "rev-parse", TRUNK))
+            return
+        self.assertEqual(state["stage"], "verified", records["timeline-check"])
+        for node in ("labels", "spans"):
+            self.run_git(timeline, "merge-base", "--is-ancestor", records[node]["result"]["commit"], "HEAD")
+        self.assertEqual(records["timeline-check"]["result"]["commit"], self.run_git(timeline, "rev-parse", "HEAD"))
+
     def test_parallel_worktrees_and_real_integration(self):
         a,b,i = (self.worktree(x) for x in ("alpha", "beta", "integration"))
         tasks = self.chain("alpha", a, resource={"e2e":1}) + self.chain("beta", b, resource={"e2e":1}) + self.chain("combined", i, "integrate", ["alpha-check", "beta-check"], {"e2e":1})
