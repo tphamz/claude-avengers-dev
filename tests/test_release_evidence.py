@@ -65,12 +65,18 @@ class EvidenceTests(unittest.TestCase):
             folder = Path(tmp)
             cli = folder / "claude"
             cli.write_text("""#!/usr/bin/env python3
-import hashlib
 import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
 if args == ["auth", "status", "--json"]:
-    print(json.dumps(dict(loggedIn=True, authMethod="claude.ai", subscriptionType="max")))
+    method = "api" if os.environ["SMOKE_MODE"] == "wrong-login" else "claude.ai"
+    print(json.dumps(dict(loggedIn=True, authMethod=method, subscriptionType="max")))
+    sys.exit()
+if os.environ["SMOKE_MODE"] == "repair":
+    assert args[args.index("--tools") + 1] == ""
+    assert not list(Path.cwd().iterdir())
+    prompt = sys.stdin.read()
+    print(json.dumps(dict(result="FAIL" if prompt.endswith("== 5") else "PASS")))
     sys.exit()
 assert args[:5] == ["--strict-mcp-config", "--tools", "Write,Edit", "--allowedTools", "Edit(test_smoke.py)"]
 assert "--dangerously-skip-permissions" not in args
@@ -82,20 +88,48 @@ Path("test_smoke.py").write_text(body + ("raise RuntimeError()\\n" if mode == "e
 print(json.dumps(dict(result="READY_TO_COMMIT", permission_denials=["Bash"] if mode == "deny" else [])))
 """)
             cli.chmod(0o700)
-            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], HOME=tmp,
+            # No inherited provider settings, authentication or Git redirects.
+            env = dict(PATH=tmp + os.pathsep + os.environ["PATH"], HOME=tmp,
+                       CLAUDE_CONFIG_DIR=tmp,
                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                        ANTHROPIC_API_KEY="test-sentinel", SMOKE_MODE=response)
             if response == "route":
                 env["CLAUDE_CODE_USE_BEDROCK"] = "1"
+            if response == "settings":
+                (folder / "settings.json").write_text('{"apiKeyHelper":"must-not-run"}')
+            options = ["claude", "--allow-smoke-edit"]
+            if response == "repair":
+                options = ["codex", "--repair"]
+                codex = folder / "codex"
+                codex.write_text("""#!/usr/bin/env python3
+import sys
+from pathlib import Path
+if sys.argv[1:] == ["login", "status"]:
+    print("Logged in using ChatGPT")
+    sys.exit()
+assert "Repair only" in sys.stdin.read()
+source = Path("test_smoke.py")
+source.write_text(source.read_text().replace("== 5", "== 4"))
+Path(sys.argv[sys.argv.index("--output-last-message") + 1]).write_text("READY_TO_COMMIT")
+""")
+                codex.chmod(0o700)
             return subprocess.run([sys.executable, "-I", "-B", ROOT / "tools/smoke-fleet-provider.py",
-                                   "claude", "--allow-smoke-edit"], env=env, cwd=folder,
+                                   *options], env=env, cwd=folder,
                                   capture_output=True, text=True, timeout=30)
+
+    def test_repair_smoke(self):
+        result = self.smoke("repair")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("codex PASS", result.stdout)
 
     def test_restricted_smoke(self):
         passed = self.smoke("ok")
         self.assertEqual(passed.returncode, 0, passed.stderr)
         self.assertIn("claude PASS", passed.stdout)
-        for mode, reason in [("route", "Unexpected provider route"), ("deny", "denied permission"), ("extra", "Unexpected content")]:
+        for mode, reason in [("route", "Unexpected provider route"),
+                             ("settings", "Unexpected Claude provider settings"),
+                             ("wrong-login", "Expected Claude subscription"),
+                             ("deny", "denied permission"), ("extra", "Unexpected content")]:
             result = self.smoke(mode)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(reason, result.stderr)
