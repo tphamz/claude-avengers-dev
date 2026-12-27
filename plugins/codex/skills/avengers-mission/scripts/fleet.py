@@ -1040,13 +1040,20 @@ def recover(state):
     event(state, "operator-recovery")
 
 
-def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
+def schedule(state, path, executor=execute_task, *, interrupted=lambda: False, project_guard=None):
     redirected = pin_history()  # on the scheduler thread, before any worker exists
 
     def pause_requested():
         return interrupted() or pause_path(path).exists()
 
-    require(state["stage"] in ("approved", "paused"), "Graph is not approved or paused")
+    if "project_grant" in state:
+        require(project_guard is not None and executor is not execute_task
+                and state["stage"] in ("project-authorized", "paused"),
+                "Project mission requires its restricted supervisor")
+        project_guard()
+    else:
+        require(project_guard is None and state["stage"] in ("approved", "paused"),
+                "Graph is not approved or paused")
     # Before any state change: a blocked run stays approved or paused, pause file
     # included, and runs once the cause is removed.
     refuse_redirection(redirected)
@@ -1054,7 +1061,7 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
     require_original_history(state["repo"])
     if state["stage"] == "paused":
         pause_path(path).unlink(missing_ok=True)
-        event(state, "operator-resumed")
+        event(state, "project-resumed" if project_guard else "operator-resumed")
     require(all(r["status"] != "running" for r in state["tasks"].values()), "Interrupted tasks require explicit recovery")
     state["stage"] = "running"; save(path, state)
     graph = state["graph"]
@@ -1085,6 +1092,8 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
             for t in candidates:
                 if pause_requested():
                     break
+                if project_guard:
+                    project_guard()
                 rec = state["tasks"][t["id"]]
                 context = make_context(state, t)
                 rec["attempts"] += 1; rec["status"] = "running"; rec["started_at"] = time.time()
@@ -1116,6 +1125,8 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False):
                     save(path, state)
                     submit_next(t, {**context, "expected_head": result["head"]})
                     continue
+                if project_guard:
+                    project_guard()
                 finish(state, t, result, error); save(path, state)
     if pause_requested() and any(r["status"] == "pending" for r in state["tasks"].values()):
         state["stage"] = "paused"
@@ -1132,6 +1143,7 @@ def load_verified(path, repo, command):
     """Version 1 and other review policies stay readable and recoverable; their writers
     can no longer advance."""
     state = load_state(path)
+    require("project_grant" not in state, "Use the restricted project supervisor")
     require(state.get("version") in (1, GRAPH_VERSION), "Unsupported state version; re-propose as version 2")
     require(state["repo"] == str(repo) and state["digest"] == state_digest(state), "Wrong or altered graph state")
     # Checked here so the scheduler loop never meets a writer without a review base.

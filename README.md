@@ -296,6 +296,7 @@ a debug-session fixture. It is not part of the plugin surface.
 Use `/avengers-dev:avengers-project` in Claude Code or the `avengers-project` skill in Codex.
 [Project onboarding](docs/PROJECT-AGENT.md) covers inputs, private bundle creation and supervision limits.
 [Offline beta simulation](docs/PROJECT-SIMULATION.md) exercises roadmap recovery with synthetic results.
+[Controlled RC lab](docs/PROJECT-RC.md) exercises bounded grants on disposable Git fixtures.
 
 ## Experimental hybrid graph harness
 

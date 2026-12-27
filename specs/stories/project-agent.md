@@ -163,3 +163,17 @@ authorization or acceptance is created by this loop.
 
 No grant verifier, autonomous execution, production effect or authenticated
 benchmark is in this milestone. Keep all such work behind the RC gates.
+
+## RC implementation boundary
+
+R1 and R2 are independent prerequisites for R3. Use a fresh, fixed arithmetic
+fixture only. The supervisor creates its own repository and three isolated
+branches. Freeze exact Fleet states, check implementations, tool identities,
+routes and resource reservations before a separate terminal decision. Keep
+project authorization distinct from manual Fleet approval and product acceptance.
+Deny redirected history, changed inputs, unrecognized templates and stale
+evidence. Serialize through Fleet's host lock. No arbitrary project or process
+adapter is eligible. Exercise a failed review and repair, then a dependent join.
+Use only local stand-ins for provider roles. R2 uses a separate fake service
+with keyed authoritative lookup. Test interruption and uncertainty before
+promotion. Live isolation and authenticated provider trials remain release gates.
