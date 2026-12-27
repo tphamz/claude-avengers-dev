@@ -42,3 +42,12 @@ following new files only. Use Python 3.9+ stdlib on macOS and Linux.
 
 Codex reproduces the probes, checks code paths, runs full unittest discovery
 and GitHub CI. Merge the verification tooling only on a clean review.
+
+## Integration criterion
+
+Use the existing Fleet test harness with disposable Git worktrees and synthetic
+provider responses. Drive the restricted checks through Fleet's actual scheduler.
+Verify independent admissions, a local repair without rebuilding the sibling,
+real integration of both verified commits, and a negative case where a failed
+boundary prevents integration. Use test state only, with no operator grant.
+This anchors the result to harness, review loop and dependency graph behavior.
