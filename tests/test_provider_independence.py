@@ -32,6 +32,7 @@ CAPABILITIES = [
     "MD workstation",
     "Workflow selection across methods",
     "Checkpoint and resume",
+    "Session start and project context",
 ]
 MILESTONES = [f"M{n}" for n in range(1, 10)]
 
