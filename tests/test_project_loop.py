@@ -20,6 +20,21 @@ finally:
     sys.path.pop(0)
 
 f = ac.fleet
+# A supervisor in its own process, with a real but harmless client.
+SUPERVISOR = """
+import signal, sys, tempfile
+from pathlib import Path
+scripts, home, pid = sys.argv[1:]
+sys.path.insert(0, scripts)
+import project_loop as loop
+loop.isolate()
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+tempfile.tempdir = str(Path(pid).parent)
+client = f"import os, time; open({pid!r}, 'w').write(str(os.getpid()) + '.'); time.sleep(30)"
+loop.note_provider.identity = lambda: {"codex": "fixture", "claude": "fixture"}
+loop.note_provider.build = lambda *a: loop.note_provider.launch(sys.executable, ["-c", client], {}, "", 30)[1]
+loop.manage(Path(home), "run", watchdog=True)
+"""
 BACKLOG = [dict(id="cache-notes", brief="Summarize cache tradeoffs.", requires=[]),
            dict(id="cache-plan", brief="Outline a measurement plan.", requires=["cache-notes"])]
 
@@ -48,7 +63,7 @@ class ProjectLoop(unittest.TestCase):
         self.root.mkdir()
         ac.git(self.root, "init", "-q", "--template=", "-b", "main")
         for path, text in files.items():
-            (self.root / path).parent.mkdir(exist_ok=True)
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text)
         self.commit("Start")
 
@@ -442,6 +457,23 @@ class ProjectLoop(unittest.TestCase):
         with patch.object(f, "clean_head", move), self.assertRaisesRegex(f.GateError, "^Changed source$"):
             ac.inspect(self.root)
 
+    def test_linked_claude_folder(self):
+        rules = self.tmp / "rules"
+        rules.mkdir()
+        cases = (("tracked", ".claude", ""), ("ignored", ".claude", ".claude\n"),
+                 ("nested", "pkg/.Claude", "pkg/\n"), ("untracked", ".claude", None))
+        for case, name, ignore in cases:
+            with self.subTest(case):
+                self.source(case, {"AGENTS.md": "Rules\n", ".gitignore": ignore or ""})
+                (self.root / name).parent.mkdir(exist_ok=True)
+                (self.root / name).symlink_to(rules)
+                if case == "tracked":
+                    self.commit("Link")
+                with self.assertRaisesRegex(f.GateError, "linked .claude folder"):
+                    ac.inspect(self.root)
+        self.source("real", {"AGENTS.md": "Rules\n", ".claude/rules/a.md": "Ask first.\n"})
+        self.assertEqual(set(ac.inspect(self.root)["policy"]), {"AGENTS.md", ".claude/rules/a.md"})
+
     def test_changed_clone(self):
         home = self.ready()
         repo = home / "repo.git"
@@ -494,7 +526,11 @@ class ProjectLoop(unittest.TestCase):
             ac.git(work, "commit", "-q", "--amend", "--no-edit")
         cases = (("Wrong parent", lambda: ac.git(work, "commit", "-q", "--allow-empty", "-m", "Extra")),
                  ("Change outside the approved file", lambda: (work / "extra.txt").write_text("x") and amend()),
-                 ("Not a regular file", lambda: note.chmod(0o755) or amend()))
+                 ("Not a regular file", lambda: note.chmod(0o755) or amend()),
+                 ("Changed note bytes", lambda: note.write_text("Other text.\n") and amend()),
+                 # Hidden from git status, so only the comparison with the file can notice it.
+                 ("Changed note bytes", lambda: ac.git(work, "update-index", "--assume-unchanged",
+                                                       ac.target("cache-notes")) or note.write_text("Other text.\n")))
         for message, change in cases:
             with self.subTest(message=message):
                 self.assertEqual(check(), note.read_text())
@@ -510,6 +546,119 @@ class ProjectLoop(unittest.TestCase):
                 "project_loop.start_watchdog(0.1); time.sleep(10)")
         done = subprocess.run([sys.executable, "-I", "-B", "-c", code], timeout=60, stdout=subprocess.PIPE, text=True)
         self.assertEqual((done.returncode, done.stdout), (124, "clients stopped\n"))
+
+    def test_termination_stops_the_client_and_freezes(self):
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=number.name):
+                home, pid_file = self.ready(), self.tmp / number.name
+                supervisor = subprocess.Popen([sys.executable, "-I", "-B", "-c", SUPERVISOR, str(SCRIPTS),
+                                               str(home), str(pid_file)])
+                self.addCleanup(supervisor.wait)
+                self.addCleanup(supervisor.kill)
+                while supervisor.poll() is None and not (pid_file.exists() and pid_file.read_text().endswith(".")):
+                    time.sleep(0.02)
+                client = int(pid_file.read_text()[:-1])
+                self.addCleanup(self.kill, client)
+                supervisor.send_signal(number)
+                self.assertEqual(supervisor.wait(timeout=10), 128 + number)
+                self.assertTrue(self.gone(client), "The client survived")
+                self.blocked("Mission stopped", home)
+                self.assertEqual(ac.report(home)["reserved_calls"], 2)
+                self.assertFalse(self.build.called)
+                (home / "revoked").touch()
+
+    def kill(self, pid):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+    def gone(self, pid):
+        for _ in range(100):
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], stdout=subprocess.PIPE, text=True).stdout
+            if not state.strip() or state.strip().startswith("Z"):  # a container may not reap the orphan
+                return True
+            time.sleep(0.02)
+        return False
+
+    def test_nohup_stays_in_force(self):
+        code = (f"import os, signal, sys; sys.path.insert(0, {str(SCRIPTS)!r}); import project_loop; "
+                "signal.signal(signal.SIGHUP, signal.SIG_IGN); project_loop.start_watchdog(60); "
+                "os.kill(os.getpid(), signal.SIGHUP)")
+        self.assertEqual(subprocess.run([sys.executable, "-I", "-B", "-c", code], timeout=60).returncode, 0)
+
+    def test_commands_drop_the_inherited_environment(self):
+        home, seen = self.prepare(), []
+
+        def record(*args, **options):
+            seen.append((os.environ.get("GIT_SSH_COMMAND"), os.environ.get("GIT_OPTIONAL_LOCKS")))
+            return home
+        for action, function in (("prepare", "prepare"), ("grant", "grant"), ("run", "manage"), ("resume", "manage")):
+            values = [str(self.root), "backlog.json"] if action == "prepare" else [home.name]
+            os.environ.update(GIT_SSH_COMMAND="inherited", GIT_OPTIONAL_LOCKS="1")
+            with self.subTest(action=action), patch.object(ac, function, record), \
+                    patch.object(sys, "argv", ["project_loop.py", action, *values]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                ac.main()
+                self.assertEqual(seen.pop(), (None, "0"))
+
+    def test_proposal_is_verified_again_after_the_answer(self):
+        home = self.prepare()
+        proposal = f.load_state(home / "proposal")
+        terminal = mock_open()
+        terminal.return_value.isatty.return_value = True
+
+        # The second case is still a valid proposal, but not the one on the operator's screen.
+        other = dict(proposal, expires=proposal["expires"] - 60)
+        for message, change in (("Worktree must be clean", lambda: (self.root / "new.txt").write_text("new")),
+                                ("Changed proposal", lambda: f.save(home / "proposal", other))):
+            def answer():
+                change()
+                return "grant " + f.digest(proposal)
+            terminal.return_value.readline.side_effect = answer
+            with self.subTest(message), patch.object(ac, "open", terminal, create=True), \
+                    self.assertRaisesRegex(f.GateError, message):
+                ac.grant(home)
+            self.assertFalse((home / "grant").exists())
+            ac.git(self.root, "clean", "-qf")
+
+    def test_changed_tools(self):
+        modules = (ac, ac.audit_check, ac.inventory, ac.note_provider, ac.project, ac.supervision, f)
+        copies = []
+        for module in modules:
+            copies.append(self.tmp / Path(module.__file__).name)
+            copies[-1].write_bytes(Path(module.__file__).read_bytes())
+            patcher = patch.object(module, "__file__", str(copies[-1]))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        home = self.prepare()
+        ac.verify(home)
+        for path in copies:
+            with self.subTest(tool=path.name):
+                original = path.read_bytes()
+                path.write_bytes(original + b"\n")
+                with self.assertRaisesRegex(f.GateError, "provider or tools"):
+                    ac.verify(home)
+                path.write_bytes(original)
+
+    def test_time_caps(self):
+        home = self.prepare()
+        p = f.load_state(home / "proposal")
+        self.assertEqual(p["seconds"], 3600)
+        self.assertAlmostEqual(p["expires"], time.time() + 86400, delta=60)
+        for expires, seconds in ((p["expires"], 3601), (p["expires"], 0), (p["expires"] + 120, 3600)):
+            with self.subTest(expires=expires, seconds=seconds), \
+                    self.assertRaisesRegex(f.GateError, "Invalid limits"):
+                ac.contract(home, p["source"], p["backlog"], expires, seconds)
+
+    def test_unsafe_source_settings(self):
+        for key, value in (("filter.x.clean", "cat"), ("filter.x.smudge", "cat"), ("filter.x.process", "cat"),
+                           ("remote.origin.promisor", "true"), ("extensions.partialClone", "origin"),
+                           ("core.worktree", str(self.root))):
+            with self.subTest(key=key):
+                ac.git(self.root, "config", key, value)
+                with self.assertRaisesRegex(f.GateError, "filters, a lazy remote or a redirected worktree"):
+                    ac.inspect(self.root)
+                ac.git(self.root, "config", "--unset", key)
+        ac.inspect(self.root)
 
     def test_run_and_resume_commands_use_the_watchdog(self):
         home = self.prepare()

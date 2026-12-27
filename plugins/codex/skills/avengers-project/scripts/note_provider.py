@@ -37,6 +37,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 
@@ -245,13 +246,20 @@ def collect(proc, seconds):
 
 
 _active = set()
+_starting = threading.RLock()
 
 
 def stop_active():
-    for proc in tuple(_active):
-        if proc.poll() is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
+    """Kill running clients. Wait briefly for one that is starting, so it is not missed."""
+    held = _starting.acquire(timeout=5)
+    try:
+        for proc in tuple(_active):
+            if proc.poll() is None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+    finally:
+        if held:
+            _starting.release()
 
 
 def launch(binary, args, env, prompt, seconds, stderr=subprocess.DEVNULL):
@@ -265,10 +273,11 @@ def launch(binary, args, env, prompt, seconds, stderr=subprocess.DEVNULL):
         scratch.mkdir()
         stdin.write(prompt.encode("utf-8"))
         stdin.seek(0)
-        proc = subprocess.Popen([str(binary), *args], cwd=str(empty), env=dict(env, TMPDIR=str(scratch)),
-                                stdin=stdin, stdout=subprocess.PIPE, stderr=stderr,
-                                close_fds=True, start_new_session=True)
-        _active.add(proc)
+        with _starting:
+            proc = subprocess.Popen([str(binary), *args], cwd=str(empty), env=dict(env, TMPDIR=str(scratch)),
+                                    stdin=stdin, stdout=subprocess.PIPE, stderr=stderr,
+                                    close_fds=True, start_new_session=True)
+            _active.add(proc)
         try:
             result = collect(proc, seconds)
         finally:

@@ -166,15 +166,19 @@ def inspect(root, listed=()):
     # Git status runs the filters in a submodule's own config, which the UNSAFE check cannot see.
     require(not any(row[0] == fleet.GITLINK for row in entries)
             and not any(row.startswith(fleet.GITLINK + " ") for row in staged), "Submodules are not supported")
+    # Omit --exclude-standard deliberately. An ignored instruction is still local policy.
+    other = [os.fsdecode(name) for name in fleet.raw_git(root, "ls-files", "--others", "-z").split(b"\0") if name]
+    # Git lists a link but never the rules behind it.
+    links = {name for mode, _, name in entries if mode == "120000"}
+    require(not any(fleet.fold(name.rsplit("/", 1)[-1]) == ".claude" and (name in links or (root / name).is_symlink())
+                    for name in (*links, *other)), "A linked .claude folder hides its rules. Use a real folder")
     require(fleet.clean_head(root) == head, "Changed source")
     rows = {name: (mode, blob) for mode, blob, name in entries
             if POLICY.search(name) or name in listed}
     require("AGENTS.md" in rows or "CLAUDE.md" in rows, "Source needs a tracked root AGENTS.md or CLAUDE.md")
     for name in ("AGENTS.md", "CLAUDE.md"):
         require(name in rows or not os.path.lexists(root / name), "Untracked root instructions")
-    # Omit --exclude-standard deliberately. An ignored instruction is still local policy.
-    other = fleet.raw_git(root, "ls-files", "--others", "-z")
-    require(not any(POLICY.search(os.fsdecode(n)) for n in other.split(b"\0") if n),
+    require(not any(POLICY.search(name) for name in other),
             "Untracked policy files, including ignored instructions, cannot be pinned")
     require(set(listed) <= set(rows), "Listed policy file is not tracked")
     require(len(rows) <= POLICY_LIMIT, "Too many policy files")
@@ -468,15 +472,21 @@ def request_pause(home):
             out.write(secrets.token_bytes(16))
 
 
+def abort(code):
+    try:
+        note_provider.stop_active()
+    finally:
+        os._exit(code)
+
+
 def start_watchdog(seconds):
-    # CLI only. A hung client or Git process must not extend the grant.
+    # CLI only. A hung client or Git process must not extend the grant, and a client
+    # must not outlive the supervisor: it has its own session, so no signal reaches it.
     require(seconds > 0, "Expired deadline")
-    def expire():
-        try:
-            note_provider.stop_active()
-        finally:
-            os._exit(124)
-    timer = threading.Timer(seconds, expire)
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if number != signal.SIGHUP or signal.getsignal(number) != signal.SIG_IGN:  # nohup
+            signal.signal(number, lambda received, _: abort(128 + received))
+    timer = threading.Timer(seconds, abort, (124,))
     timer.daemon = True
     timer.start()
 

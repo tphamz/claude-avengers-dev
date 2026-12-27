@@ -1,10 +1,13 @@
 """Research note broker. These tests never start a provider client or use a login."""
+import contextlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -157,6 +160,8 @@ class NoteProvider(unittest.TestCase):
 
     def test_failures_are_not_retried_and_hide_provider_text(self):
         for name in ("codex", "claude"):
+            valid = codex() if name == "codex" else claude()
+            self.assertIn("client failed", str(self.refused(name, 2, reply=(1, valid))))
             for reply in ((1, "raw-reply"), (0, "raw-reply"), broker.ProviderError("timed out"),
                           OSError("raw-reply")):
                 with self.subTest(name=name, reply=reply):
@@ -232,13 +237,14 @@ class NoteProvider(unittest.TestCase):
                     self.assertRaises(ValueError, broker.identity)
 
     def test_configuration_overrides_are_refused(self):
-        settings = self.tmp / "claude-profile/settings.json"
-        for text in ('{"apiKeyHelper": "x"}', '{"env": {"ANTHROPIC_BASE_URL": "x"}}', '{"env": 7}', "[]", "{"):
-            settings.write_text(text)
-            with self.subTest(text):
-                self.refused("claude", 0)
-        settings.write_text('{"env": {"EDITOR": "vi"}}')
-        self.assertIs(self.call("claude"), True)
+        for filename in ("settings.json", "settings.local.json"):
+            settings = self.tmp / "claude-profile" / filename
+            for text in ('{"apiKeyHelper": "x"}', '{"env": {"ANTHROPIC_BASE_URL": "x"}}', '{"env": 7}', "[]", "{"):
+                settings.write_text(text)
+                with self.subTest(filename=filename, text=text):
+                    self.refused("claude", 0)
+            settings.write_text('{"env": {"EDITOR": "vi"}}')
+            self.assertIs(self.call("claude"), True)
         (self.tmp / "codex-profile/.env").write_text("")
         self.refused("codex", 0)
         with patch.object(broker, "MANAGED", dict(claude=self.tmp)):
@@ -325,6 +331,45 @@ class NoteProvider(unittest.TestCase):
             self.fail("Child process survived")
         with self.assertRaisesRegex(ValueError, "too large"):
             broker.launch(sys.executable, ["-c", "while True: print('x' * 4096)"], {}, "", 30)
+
+    def start(self, code):
+        """Launch a client on another thread. The result stays empty if it hits its time limit."""
+        result = []
+
+        def run():
+            with contextlib.suppress(ValueError):
+                result.extend(broker.launch(sys.executable, ["-c", code], {}, "", 10))
+        thread = threading.Thread(target=run)
+        thread.start()
+        self.addCleanup(thread.join)
+        return thread, result
+
+    def test_stop_active_kills_the_whole_process_group(self):
+        ready = self.tmp / "ready"
+        child = "import time; open(%r, 'w').close(); time.sleep(20)" % str(ready)
+        # The child holds the output pipe, so launch returns early only if the child dies too.
+        thread, result = self.start(
+            "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', %r]); time.sleep(20)" % child)
+        while thread.is_alive() and not ready.exists():
+            time.sleep(0.02)
+        broker.stop_active()
+        thread.join(5)
+        self.assertEqual(result, [-signal.SIGKILL, ""])
+
+    def test_stop_active_waits_for_a_client_that_is_starting(self):
+        started, popen = threading.Event(), broker.subprocess.Popen
+
+        def slow(*args, **options):
+            proc = popen(*args, **options)
+            started.set()
+            time.sleep(0.3)
+            return proc
+        with patch.object(broker.subprocess, "Popen", slow):
+            thread, result = self.start("import time; time.sleep(20)")
+            self.assertTrue(started.wait(10))
+            broker.stop_active()
+            thread.join(5)
+        self.assertEqual(result, [-signal.SIGKILL, ""])
 
     def test_tools_and_configuration_are_disabled(self):
         args = broker.ARGS["claude"]
