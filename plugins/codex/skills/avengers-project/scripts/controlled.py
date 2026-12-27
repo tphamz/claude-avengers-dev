@@ -20,14 +20,15 @@ fleet, planner = roadmap._mission_modules()
 require = fleet.require
 NAMES = ("left", "right", "join")
 ANSWERS = {"left": "4", "right": "9", "join": "13"}
-POLICY = "fleet-lab-v1"
+POLICY = "fleet-lab-v2"
+WORKER = Path(__file__).resolve().with_name("fixture_worker.py")
 LIMITS = dict(total=1, builders=1, reviewers=1, codex=1, claude=1)
 
 
 def fingerprint():
     import harness
     files = [Path(m.__file__) for m in (fleet, harness, planner, roadmap)]
-    files.extend((Path(__file__), Path(sys.executable), Path(shutil.which("git"))))
+    files.extend((WORKER, Path(__file__), Path(sys.executable), Path(shutil.which("git"))))
     return {str(p.resolve()): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
@@ -144,6 +145,16 @@ def verify_tree(home, name, head, base, answer):
             "Wrong candidate or scope")
 
 
+def worker(op, name, values):
+    request = json.dumps([op, name, values]).encode("ascii")
+    require(len(request) <= 512, "Worker request too large")
+    reply = subprocess.run([sys.executable, "-I", "-B", "-S", WORKER],
+                           input=request, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           cwd="/", env={}, close_fds=True, timeout=5, start_new_session=True)
+    require(reply.returncode == 0 and len(reply.stdout) <= 64, "Restricted worker failed")
+    return json.loads(reply.stdout)
+
+
 def adapter(home, name, guard, dependencies):
     def run(g, task, ctx, log):
         guard()
@@ -152,10 +163,10 @@ def adapter(home, name, guard, dependencies):
         require(fleet.clean_head(work) == head, "Worktree drift")
         base = ctx["chain_base"]
         if task["kind"] == "build":
-            value = {"left": 2 * 2, "right": 3 * 3}.get(name)
-            if name == "join":
-                value = sum(int(git(home / k, "show", v + ":answer.txt"))
-                            for k, v in dependencies.items())
+            values = [int(git(home / k, "show", v + ":answer.txt"))
+                      for k, v in dependencies.items()]
+            value = worker("build", name, values)
+            require(type(value) is int and str(value) == ANSWERS[name], "Invalid builder reply")
             if name == "left" and "repair" not in ctx:
                 value = 5  # deliberate owned defect for the lab
             dest = work / "answer.txt"
@@ -176,7 +187,9 @@ def adapter(home, name, guard, dependencies):
         if task["kind"] == "review":
             observed = git(work, "show", head + ":answer.txt")
             verify_tree(home, name, head, base, observed)
-            findings = [] if observed == ANSWERS[name] else [
+            verdict = worker("review", name, [int(observed)])
+            require(verdict is (observed == ANSWERS[name]), "Invalid review reply")
+            findings = [] if verdict else [
                 dict(severity="critical", attribution="local", path="answer.txt", line=1,
                      location="answer.txt:1", description="Wrong arithmetic")]
             review = dict(verdict="FAIL" if findings else "PASS", findings=findings,
@@ -241,6 +254,8 @@ def manage(home, action, *, watchdog=False):
             require(not (home / "revoked").exists() and fleet.load_state(home / "grant") == grant_record
                     and time.time() < min(p["expires"], progress["deadline"])
                     and time.monotonic() < until, "Expired, revoked or exhausted")
+            require(hashlib.sha256(WORKER.read_bytes()).hexdigest() == p["tools"][str(WORKER)],
+                    "Changed worker")
             require(metadata(home) == p["metadata"] and fleet.load_state(home / "proposal") == p,
                     "Changed fixture or proposal")
             require(fleet.clean_head(repo) == p["base"], "Changed base")

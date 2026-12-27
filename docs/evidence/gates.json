@@ -1,0 +1,76 @@
+{
+  "source": "16f619087fb4e707228de30e418638164b6e8baa",
+  "providers": {
+    "codex": {
+      "provider": "codex",
+      "auth": {
+        "codex": "ChatGPT",
+        "claude": "max"
+      },
+      "base": "bd68cf2aaad7dbab3ca0421f280c36d09c4348ce",
+      "candidate": "0d5a81ae08977b94d40c24603505cc7d2dda6a2e",
+      "sha256": "2b23fb92717772787a4d45a113cea69b85d81dba8c5d01014012f3c67742cbdf",
+      "reviews": [
+        {
+          "commit": "bd68cf2aaad7dbab3ca0421f280c36d09c4348ce",
+          "verdict": "FAIL"
+        },
+        {
+          "commit": "0d5a81ae08977b94d40c24603505cc7d2dda6a2e",
+          "verdict": "PASS"
+        }
+      ],
+      "elapsed": 13.152,
+      "tokens": null,
+      "cost": null
+    },
+    "claude": {
+      "provider": "claude",
+      "auth": {
+        "claude": "max"
+      },
+      "base": "ae68c4700bd8f55e90300d83ff4864cf31247146",
+      "candidate": "fe59af0fe3aac7ffdf755446787059e57c3d78dd",
+      "sha256": "2a28b1e50c7d1ec3d430089a90fcd31aca8a7a693ba768fb248f42b20852adee",
+      "reviews": [],
+      "elapsed": 4.121,
+      "tokens": null,
+      "cost": null
+    }
+  },
+  "admissions": {
+    "provenance": "historical signed records, different workloads",
+    "attempts_by_mission": [
+      [
+        1,
+        1,
+        1
+      ],
+      [
+        1,
+        1,
+        1
+      ],
+      [
+        2,
+        2,
+        1
+      ]
+    ],
+    "order": [
+      "build",
+      "review",
+      "check"
+    ],
+    "manual_approval_events": 3,
+    "project_grants": 1,
+    "manual_acceptances": 3,
+    "project_acceptances": 0,
+    "human_actions": null,
+    "identical_workloads": false
+  },
+  "versions": {
+    "claude": "2.1.358",
+    "codex": "0.180.0-alpha.5.1"
+  }
+}
