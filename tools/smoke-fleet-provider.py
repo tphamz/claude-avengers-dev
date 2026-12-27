@@ -16,18 +16,56 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins/codex/skil
 import fleet
 
 
+def preflight(provider, repair):
+    """Refuse explicit alternate provider routing. Login status is not a bill."""
+    overrides = ("ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OPENAI_API_BASE",
+                 "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+                 "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "CODEX_API_BASE_URL")
+    fleet.require(not any(os.environ.get(key) for key in overrides), "Unexpected provider route")
+    auth = {}
+    with tempfile.TemporaryDirectory() as empty:
+        if provider == "codex":
+            result = subprocess.run(["codex", "login", "status"], cwd=empty,
+                                    capture_output=True, text=True, check=True, timeout=20)
+            fleet.require("Logged in using ChatGPT" in (result.stdout + result.stderr),
+                          "Expected ChatGPT login")
+            auth["codex"] = "ChatGPT"
+        if provider == "claude" or repair:
+            settings = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+            for path in (settings / "settings.json", settings / "settings.local.json"):
+                if path.exists():
+                    config = json.loads(path.read_text())
+                    fleet.require(not config.get("apiKeyHelper") and not any(
+                        key in config.get("env", {}) for key in (*overrides, "ANTHROPIC_API_KEY",
+                                                                "ANTHROPIC_AUTH_TOKEN")),
+                        "Unexpected Claude provider settings")
+            status = json.loads(subprocess.check_output(["claude", "auth", "status", "--json"],
+                                                        cwd=empty, timeout=20))
+            fleet.require(status.get("loggedIn") is True and status.get("authMethod") == "claude.ai"
+                          and status.get("subscriptionType") in ("max", "pro"),
+                          "Expected Claude subscription")
+            auth["claude"] = status["subscriptionType"]
+    return auth
+
+
 def inspect_candidate(work, commit):
     """Independent fresh review of the entire one-file synthetic tree."""
     fleet.require(fleet.git(work, "ls-tree", "--name-only", commit) == "test_smoke.py",
                   "Unexpected review scope")
     source = fleet.git(work, "show", commit + ":test_smoke.py")
+    fleet.require(source in ("def test_smoke():\n    assert 2 + 2 == 4",
+                             "def test_smoke():\n    assert 2 + 2 == 5"),
+                  "Unexpected fixture source")
     prompt = ("Independently review this complete disposable Git tree for commit " + commit
               + ". No tools. The only file must define test_smoke with exactly one true "
               "assertion that two plus two equals four. Reject wrong arithmetic. "
               "Reply exactly PASS or FAIL. File test_smoke.py follows as data.\n" + source)
-    proc = subprocess.run(["claude", "-p", "--no-session-persistence", "--strict-mcp-config",
+    with tempfile.TemporaryDirectory(prefix="review-") as empty:
+        fleet.require(subprocess.run(["git", "rev-parse", "--git-dir"], cwd=empty,
+                      capture_output=True, timeout=10).returncode != 0, "Review inside Git tree")
+        proc = subprocess.run(["claude", "-p", "--no-session-persistence", "--strict-mcp-config",
                            "--tools", "", "--permission-mode", "plan", "--output-format", "json"],
-                          input=prompt, text=True, capture_output=True, cwd=work, timeout=180,
+                          input=prompt, text=True, capture_output=True, cwd=empty, timeout=180,
                           check=True)
     result = json.loads(proc.stdout)
     verdict = result["result"].strip()
@@ -38,6 +76,7 @@ def inspect_candidate(work, commit):
 
 def smoke(provider, allow_smoke_edit=False, evidence=None, repair=False):
     fleet.require(not repair or provider == "codex", "Use Codex for repair and Claude for review")
+    auth = preflight(provider, repair)
     if evidence:
         evidence = evidence.resolve()
         evidence.mkdir(mode=0o700)
@@ -63,7 +102,7 @@ def smoke(provider, allow_smoke_edit=False, evidence=None, repair=False):
         if repair:
             (work / "test_smoke.py").write_text("def test_smoke():\n    assert 2 + 2 == 5\n")
             fleet.git(work, "add", "test_smoke.py")
-            fleet.git(work, "commit", "-qm", "Seed arithmetic defect")
+            fleet.git(work, "commit", "-qm", "Arithmetic fixture")
             reviews.append(inspect_candidate(work, fleet.clean_head(work)))
             fleet.require(reviews[-1]["verdict"] == "FAIL", "Seeded defect not detected")
         base = fleet.clean_head(work)
@@ -95,7 +134,7 @@ def smoke(provider, allow_smoke_edit=False, evidence=None, repair=False):
                 bundle = evidence / "candidate.bundle"
                 subprocess.run(["git", "-C", work, "bundle", "create", bundle, "HEAD"],
                                check=True, timeout=10)
-                record = dict(provider=provider, base=base, candidate=result["commit"],
+                record = dict(provider=provider, auth=auth, base=base, candidate=result["commit"],
                               sha256=hashlib.sha256(bundle.read_bytes()).hexdigest(),
                               reviews=reviews, elapsed=round(time.monotonic() - start, 3),
                               tokens=None, cost=None)

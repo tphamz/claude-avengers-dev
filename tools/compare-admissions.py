@@ -30,7 +30,17 @@ def evidence(m, project):
     events = Counter(e["event"] for e in m["events"])
     f.require(events["operator-approved"] == events["operator-accepted"] == int(not project)
               and events["project-authorized"] == int(project), "Wrong approval path")
-    return commit, tuple(r["attempts"] for r in (build, review, check))
+    attempts = tuple(r["attempts"] for r in (build, review, check))
+    f.require(attempts in ((1, 1, 1), (2, 2, 1)), "Unexpected retries")
+    if attempts == (2, 2, 1):
+        prior = build["history"][0]["result"]["commit"]
+        failed = review["history"][0]["result"]
+        f.validate_review(failed["review"])
+        f.require(events["repair-scheduled"] == 1 and f.sha(prior) and prior != commit
+                  and failed["review"]["verdict"] == "FAIL"
+                  and failed["commit"] == prior == build["repair_head"]
+                  == build["writer_attempts"][1]["expected_head"], "Missing repair lineage")
+    return commit, attempts
 
 
 def compare(lab, paths):
@@ -53,7 +63,7 @@ def compare(lab, paths):
         m = f.load_state(path)
         f.require("project_grant" not in m, "Expected manual history")
         approved.append(evidence(m, False))
-    f.require(len(set(commit for commit, _ in approved)) == len(names)
+    f.require(len(approved) == len(names) and len(set(commit for commit, _ in approved)) == len(names)
               and sorted(a for _, a in approved) == sorted(granted), "Unmatched attempts")
     return dict(provenance="historical signed records, different workloads",
                 attempts_by_mission=sorted(granted), order=["build", "review", "check"],

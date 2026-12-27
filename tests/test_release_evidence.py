@@ -69,6 +69,9 @@ import hashlib
 import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
+if args == ["auth", "status", "--json"]:
+    print(json.dumps(dict(loggedIn=True, authMethod="claude.ai", subscriptionType="max")))
+    sys.exit()
 assert args[:5] == ["--strict-mcp-config", "--tools", "Write,Edit", "--allowedTools", "Edit(test_smoke.py)"]
 assert "--dangerously-skip-permissions" not in args
 assert args[args.index("--permission-mode") + 1] == "default"
@@ -82,6 +85,8 @@ print(json.dumps(dict(result="READY_TO_COMMIT", permission_denials=["Bash"] if m
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], HOME=tmp,
                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                        ANTHROPIC_API_KEY="test-sentinel", SMOKE_MODE=response)
+            if response == "route":
+                env["CLAUDE_CODE_USE_BEDROCK"] = "1"
             return subprocess.run([sys.executable, "-I", "-B", ROOT / "tools/smoke-fleet-provider.py",
                                    "claude", "--allow-smoke-edit"], env=env, cwd=folder,
                                   capture_output=True, text=True, timeout=30)
@@ -90,7 +95,7 @@ print(json.dumps(dict(result="READY_TO_COMMIT", permission_denials=["Bash"] if m
         passed = self.smoke("ok")
         self.assertEqual(passed.returncode, 0, passed.stderr)
         self.assertIn("claude PASS", passed.stdout)
-        for mode, reason in [("deny", "denied permission"), ("extra", "Unexpected content")]:
+        for mode, reason in [("route", "Unexpected provider route"), ("deny", "denied permission"), ("extra", "Unexpected content")]:
             result = self.smoke(mode)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(reason, result.stderr)
