@@ -53,18 +53,18 @@ transfers, limits, tool and provider fingerprints, risks and policy dispositions
 pattern matcher. Read the policy files, and do not grant if one forbids these
 actions. A file marked "not classified" must be read in full.
 
-Both root instruction files must be tracked when present, even if Git ignores one. Each policy file is limited to 256 KiB.
+Preparation and execution stop if an untracked file matches a discovery pattern, including files ignored by Git. Use a clean checkout with the governing rules tracked. Each policy file is limited to 256 KiB.
 
-Policy files found automatically are `AGENTS.md` and `CLAUDE.md` at any depth,
+Policy files found automatically are `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md` at any depth,
 `.claude/rules/`, root `BACKLOG.md` and `PLANS.md`, and Markdown, JSON, YAML or TOML
 files in the root or a first-level folder whose name contains policy, governance,
 state, status, roadmap or budget. Name rules kept elsewhere in `policy_files`.
-Otherwise they are pinned by the commit but not shown. At most 64 policy files in
+Only tracked files are pinned by the commit. Unmatched local rules are outside discovery and must be checked separately. At most 64 policy files in
 total, all regular files. A linked `AGENTS.md` or `CLAUDE.md` is refused.
 
 | Command | Effect |
 |---|---|
-| `pause` | Finishes the current mission, then stops. Ctrl-C during `run` does the same |
+| `pause` | Use from a second terminal to finish the current mission, then stop |
 | `resume` | Rechecks all evidence, clears the pause and continues |
 | `revoke` | Permanent. Stops at the next guard, but cannot recall a request already sent |
 | `status` | Prints saved progress. It does not recheck evidence |
@@ -80,6 +80,8 @@ total, all regular files. A linked `AGENTS.md` or `CLAUDE.md` is refused.
   same project. One host lock is shared with Fleet.
 - The source is rechecked at the start of each command and before each mission.
   Grant, clone, tools and providers are also rechecked around each provider call.
+
+Ctrl-C requests a pause but may also interrupt foreground Git and freeze the grant. Use `pause` for a graceful stop.
 
 A FAIL, a provider error, a failed check or an interrupted mission freezes the
 project. Nothing is replayed. Inspect the `*.mission` record, `revoke`, and prepare a

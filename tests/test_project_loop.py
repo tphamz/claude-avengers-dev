@@ -126,6 +126,18 @@ class ProjectLoop(unittest.TestCase):
         with self.assertRaisesRegex(f.GateError, "Untracked root"):
             self.prepare()
 
+    def test_ignored_instructions_block_execution(self):
+        self.source("mixed", {"CLAUDE.md": "Review.", ".gitignore": "*\n!CLAUDE.md\n!.gitignore\n"})
+        home = self.ready()
+        for name in (".claude/rules/local.md", "CLAUDE.local.md", "pkg/AGENTS.md", "docs/policy.md"):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("Do not run.")
+                self.blocked("Untracked policy", home)
+                path.unlink()
+        self.assertFalse(self.build.called or self.review.called)
+
     def test_denied_authority(self):
         home = self.prepare()
         with self.assertRaises(FileNotFoundError):
@@ -321,6 +333,7 @@ class ProjectLoop(unittest.TestCase):
         (self.root / "CLAUDE.md").write_text("Ignored by Git, so not tracked\n")
         with self.assertRaisesRegex(f.GateError, "tracked root AGENTS.md or CLAUDE.md"):
             self.prepare()
+        (self.root / "CLAUDE.md").unlink()
         (self.root / "AGENTS.md").symlink_to("README.md")
         self.commit("Link")
         with self.assertRaisesRegex(f.GateError, "linked"):

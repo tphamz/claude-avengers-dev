@@ -42,7 +42,7 @@ NOTE_LIMIT = note_provider.NOTE_LIMIT + 1  # one final newline
 POLICY_LIMIT = 64
 CHECK = "trusted-note-check"
 POLICY = re.compile(
-    r"^(?:BACKLOG|PLANS)\.md$|(?:^|/)(?:AGENTS|CLAUDE)\.md$|^\.claude/rules/|"
+    r"^(?:BACKLOG|PLANS)\.md$|(?:^|/)(?:AGENTS|CLAUDE(?:\.local)?)\.md$|(?:^|/)\.claude/rules(?:/|$)|"
     r"^(?:[^/]+/)?[^/]*(?:policy|governance|state|status|roadmap|budget)[^/]*\.(?:md|json|ya?ml|toml)$", re.I)
 # Source settings that could run a program, reach a network or move the worktree.
 UNSAFE = r"^(filter\..*\.(clean|smudge|process)|extensions\.partialclone|remote\..*\.promisor|core\.worktree)$"
@@ -165,6 +165,10 @@ def inspect(root, listed=()):
     require("AGENTS.md" in rows or "CLAUDE.md" in rows, "Source needs a tracked root AGENTS.md or CLAUDE.md")
     for name in ("AGENTS.md", "CLAUDE.md"):
         require(name in rows or not os.path.lexists(root / name), "Untracked root instructions")
+    # Omit --exclude-standard deliberately. An ignored instruction is still local policy.
+    other = fleet.raw_git(root, "ls-files", "--others", "-z")
+    require(not any(POLICY.search(os.fsdecode(n)) for n in other.split(b"\0") if n),
+            "Untracked policy files, including ignored instructions, cannot be pinned")
     require(set(listed) <= set(rows), "Listed policy file is not tracked")
     require(len(rows) <= POLICY_LIMIT, "Too many policy files")
     for name, (mode, blob) in rows.items():
@@ -532,7 +536,7 @@ def manage(home, action, *, watchdog=False):
                 if token != (home / "pause").read_bytes():
                     return report(home)
                 (home / "pause").unlink()
-        if watchdog:  # Ctrl-C drains the current mission like pause
+        if watchdog:  # Best effort only. Foreground Git also receives SIGINT.
             signal.signal(signal.SIGINT, lambda *_: request_pause(home))
 
         for index in range(len(progress["started"]), len(backlog)):
