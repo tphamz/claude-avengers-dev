@@ -400,14 +400,26 @@ def require_signed_bases(repo, state):
 
 
 def state_digest(state):
-    if state["version"] == 1:
-        return digest({"graph": state["graph"], "base_heads": state["base_heads"]})
-    bound = {"graph": state["graph"], "base_heads": state["base_heads"],
-             "anchor": state.get("anchor"), "review_bases": state.get("review_bases", {})}
-    # Only when recorded: a proposal made before the policy was recorded keeps its digest.
-    if "review_policy" in state:
-        bound["review_policy"] = state["review_policy"]
+    bound = {"graph": state["graph"], "base_heads": state["base_heads"]}
+    if state["version"] != 1:
+        bound.update(anchor=state.get("anchor"), review_bases=state.get("review_bases", {}))
+        # Only when recorded: a proposal made before the policy was recorded keeps its digest.
+        if "review_policy" in state:
+            bound["review_policy"] = state["review_policy"]
+    # Only when present. A Fleet copy that does not know the marker computes another
+    # digest and refuses the record.
+    if "manual_lab" in state:
+        bound["manual_lab"] = state["manual_lab"]
     return digest(bound)
+
+
+def require_manual_ticket(state):
+    """A manual lab ticket also names the ordinary contract digest it wraps."""
+    if "manual_lab" in state:
+        ticket = state["manual_lab"]
+        inner = state_digest({k: v for k, v in state.items() if k != "manual_lab"})
+        require(isinstance(ticket, dict) and ticket.get("graph") == inner,
+                "Manual lab ticket does not match its graph")
 
 
 def has_writers(graph):
@@ -1046,6 +1058,8 @@ def schedule(state, path, executor=execute_task, *, interrupted=lambda: False, p
     def pause_requested():
         return interrupted() or pause_path(path).exists()
 
+    require("manual_lab" not in state or executor is not execute_task,
+            "Manual lab mission requires its fixed fixture executor")
     if "project_grant" in state:
         require(project_guard is not None and executor is not execute_task
                 and state["stage"] in ("project-authorized", "paused"),
@@ -1144,8 +1158,12 @@ def load_verified(path, repo, command):
     can no longer advance."""
     state = load_state(path)
     require("project_grant" not in state, "Use the restricted project supervisor")
+    # Approval and acceptance stay ordinary. Execution never reaches live providers.
+    require("manual_lab" not in state or command not in ("run", "recover"),
+            "Manual lab mission cannot run or recover here; start a fresh study")
     require(state.get("version") in (1, GRAPH_VERSION), "Unsupported state version; re-propose as version 2")
     require(state["repo"] == str(repo) and state["digest"] == state_digest(state), "Wrong or altered graph state")
+    require_manual_ticket(state)
     # Checked here so the scheduler loop never meets a writer without a review base.
     require(state["version"] == 1 or set(state["graph"]["writer_branches"]) <= set(state.get("review_bases", {})),
             "Review base missing for writer worktree")
