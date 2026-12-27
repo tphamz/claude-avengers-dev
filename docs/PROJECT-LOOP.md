@@ -6,6 +6,11 @@ engineering research notes. The supervisor then generates one Fleet mission afte
 another, each starting at the last verified candidate. Codex builds each note and
 Claude reviews it, through `note_provider.py`.
 
+Files that Git ignores can also stop `prepare`. Examples are an ignored `AGENTS.md` or
+`CLAUDE.md` anywhere, such as in `node_modules`, and the ignored
+`.claude/rules/avengers-dev.md` that `/avengers-init` writes. If this happens, make a
+separate clean clone of the project and use that as the source.
+
 The only output is new UTF-8 text files in a private clone. The supervisor never
 runs generated text, writes to the source repository, pushes, merges, publishes or
 accepts. Ordinary Fleet approval and acceptance, and the controlled lab, are separate.
@@ -40,7 +45,8 @@ python3 -I -B "$loop" status HOME
 ```
 
 `HOME` is the `home` value that `prepare` prints, or its last path component. Only the operator may type the
-grant challenge. No agent may do it for them.
+grant challenge. No agent may do it for them. This is a policy, not a technical barrier:
+a local agent or script can imitate the terminal that `grant` checks for.
 
 `prepare` needs a clean, full (not shallow) Git root with a tracked `AGENTS.md` or
 `CLAUDE.md`. It refuses local Git filters, lazy remotes, replace refs and grafts.
@@ -63,7 +69,9 @@ Policy files found automatically are `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.
 files in the root or a first-level folder whose name contains policy, governance,
 state, status, roadmap or budget. Name rules kept elsewhere in `policy_files`.
 Only tracked files are pinned by the commit. Unmatched local rules are outside discovery and must be checked separately. At most 64 policy files in
-total, all regular files. A linked `AGENTS.md` or `CLAUDE.md` is refused.
+total, all regular files. A linked `AGENTS.md`, `CLAUDE.md` or `.claude` folder is refused.
+Other linked folders are not searched for rules. List such files in `policy_files`, by
+their real path, only if they are tracked regular files.
 
 | Command | Effect |
 |---|---|
@@ -81,10 +89,13 @@ total, all regular files. A linked `AGENTS.md` or `CLAUDE.md` is refused.
   never retries. Notes are limited to 16 KiB.
 - One grant can be active per project. Clones that share root commits count as the
   same project. One host lock is shared with Fleet.
-- The source is rechecked at the start of each command and before each mission.
-  Grant, clone, tools and providers are also rechecked around each provider call.
+- `prepare`, `grant`, `run` and `resume` recheck the source, clone, tools and providers.
+  `run` and `resume` repeat this before each mission and around each provider call, and
+  also recheck the grant. `status`, `pause` and `revoke` recheck none of these.
 
 Ctrl-C requests a pause but may also interrupt foreground Git and freeze the grant. Use `pause` for a graceful stop.
+SIGTERM, or SIGHUP from a closed terminal, stops the running client and ends the
+supervisor at once. Under `nohup`, SIGHUP stays ignored. An interrupted mission is frozen.
 
 A FAIL, a provider error, a failed check or an interrupted mission freezes the
 project. Nothing is replayed. Inspect the `*.mission` record, `revoke`, and prepare a
@@ -100,8 +111,10 @@ code is checked. The operator must still review every note and commit.
 
 - Any process of the same user can forge or roll back local state, or delete the
   revocation file. Use a trusted machine and a trusted source.
-- The deadline watchdog ends the supervisor at once. A client request that is already
-  running may outlive it.
+- The deadline watchdog stops the running client and ends the supervisor at once. A
+  request that was already sent may still finish at the provider.
+- SIGKILL cannot be handled. After it, or after another signal not named above, a running
+  client continues without a time limit.
 - Provider calls need macOS, native clients and subscription logins. The clients are
   trusted, not contained. Codex may retry a request internally. It may also add the
   operator's global `AGENTS.md` or `AGENTS.override.md` to a request. See the header of
@@ -112,4 +125,5 @@ code is checked. The operator must still review every note and commit.
 - With `core.splitIndex` set, Git may still update the modification time of the source's
   shared index file. Its bytes do not change.
 - Instruction files inside an ignored nested Git repository are not discovered.
-- Homes are never deleted automatically.
+- Homes are never deleted automatically. If you delete a granted home, a new grant for
+  that project is refused until the old one expires. Use `revoke` before deleting.
