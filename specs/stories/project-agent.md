@@ -138,3 +138,28 @@ Planning estimate for one engineer including tests and review fixes: alpha 3–5
 
 
 **Approval boundary.** The historical Fleet graph was limited to A1/A2 and integration. A3 was implemented separately. No alpha artifact confers execution authority or changes a previous approval.
+
+## Beta implementation scope · offline simulation
+
+B1 → B2 → B3. Use the existing project request and the actual Fleet compiler and
+resource admission function. Replay only synthetic outcomes. Keep the manual
+alpha plan interface unchanged. No real writer, reviewer, check, operation,
+authorization or acceptance is created by this loop.
+
+* B1 — Store private, versioned simulation state outside the project with the
+  harness lock, atomic replacement and state authentication. Save intent before
+  producing a receipt. Reconcile only a matching recorded receipt after restart.
+  An interrupted intent without a receipt requires explicit fixture abandonment.
+  Test concurrent access, invalid authentication, interrupted transitions,
+  changed inputs and preservation of unrelated results.
+* B2 — Bound each invocation. Reassess inputs and dependency fingerprints
+  before selecting work. Model review, test, provider and integration failures.
+  Stop or isolate failures and never advance a dependent on unverified output.
+  Include pause, status, recovery, JSON and Markdown. Test two independent
+  objectives and a dependent join under one simulation, with no command execution.
+* B3 — Replay matched local fixtures for traditional, manual graph and project
+  progression. Record observed trace counts separately from modeled decisions.
+  Do not infer provider savings or real approvals from simulated events.
+
+No grant verifier, autonomous execution, production effect or authenticated
+benchmark is in this milestone. Keep all such work behind the RC gates.

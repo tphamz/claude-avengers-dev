@@ -177,6 +177,11 @@ def _compile(package, planner):
 
 def plan(request, inventory, audit, *, root):
     """Raise ValueError for invalid schemas. Return blockers for unresolved evidence."""
+    return _evaluate(request, inventory, audit, root, set(), {})
+
+
+def _evaluate(request, inventory, audit, root, completed, held):
+    """Only the offline simulator supplies reconciled synthetic dependencies."""
     _fields(request, "version id sources objectives", "request", ("supervision",))
     _fields(inventory, "version sources statuses capabilities issues", "inventory")
     for data, version in ((request, 1), (inventory, 2)):
@@ -226,9 +231,11 @@ def plan(request, inventory, audit, *, root):
     dependencies = {oid: item["requires"] for oid, item in objectives.items()}
     for oid, deps in dependencies.items():
         _require(set(deps) <= objectives.keys(), f"Missing dependency for {oid}")
-        # Alpha has no verified status, so even a reported prerequisite gates its children.
-        if deps:
-            blocked.setdefault(oid, []).append("Unverified dependencies: " + ", ".join(sorted(deps)))
+        outstanding = set(deps) - completed
+        if outstanding:
+            blocked.setdefault(oid, []).append("Unverified dependencies: " + ", ".join(sorted(outstanding)))
+        if oid in held:
+            blocked.setdefault(oid, []).append(held[oid])
     try:
         TopologicalSorter(dependencies).prepare()
     except CycleError as exc:
@@ -248,7 +255,7 @@ def plan(request, inventory, audit, *, root):
     if issues:
         for oid in objectives:
             blocked.setdefault(oid, []).extend(issues)
-    eligible = sorted(objectives.keys() - blocked.keys(), key=lambda oid: (-objectives[oid]["priority"], oid))
+    eligible = sorted(objectives.keys() - blocked.keys() - completed, key=lambda oid: (-objectives[oid]["priority"], oid))
     selected = eligible[0] if eligible else None
     graph = _compile(objectives[selected]["package"], planner) if selected else None
     return {"version": 2, "manual_dry_run": True, "eligible": eligible, "blocked": blocked, "selected": selected,
