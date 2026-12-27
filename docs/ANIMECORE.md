@@ -1,0 +1,98 @@
+# AnimeCore project supervisor
+
+Experimental, macOS, Python 3.9+. One operator decision covers a small backlog of
+engineering research notes. The supervisor then generates one Fleet mission after
+another, each starting at the last verified candidate. Codex builds each note and
+Claude reviews it, through `note_provider.py`.
+
+The only output is new UTF-8 text files in a private clone. The supervisor never
+runs generated text, writes to the source repository, pushes, merges, publishes or
+accepts. Ordinary Fleet approval and acceptance, and the controlled lab, are separate.
+
+## Backlog
+
+```json
+{"version": 1, "objectives": [
+  {"id": "cache-notes", "brief": "Summarize cache tradeoffs.", "requires": []},
+  {"id": "cache-plan", "brief": "Outline a measurement plan.", "requires": ["cache-notes"]}
+]}
+```
+
+- 1 to 8 objectives. No other fields are allowed.
+- `id`: lowercase slug, at most 48 characters. The note is `docs/engineering/<id>.txt`,
+  which must not exist yet.
+- `brief`: one printable line, at most 2,000 characters. It is sent to both providers,
+  so it must be safe to disclose. Text that resembles a secret is refused.
+- `requires`: IDs of earlier objectives. Their verified text is sent as context.
+
+## Operator steps
+
+```sh
+ac=plugins/codex/skills/avengers-project/scripts/animecore.py
+python3 -I -B "$ac" prepare /path/to/AnimeCore backlog.json   # prints the home
+python3 -I -B "$ac" grant HOME
+python3 -I -B "$ac" run HOME
+python3 -I -B "$ac" status HOME
+```
+
+`HOME` is the `home` value that `prepare` prints, or its last path component. Only the operator may type the
+grant challenge. No agent may do it for them.
+
+`prepare` needs a clean, full (not shallow) AnimeCore Git root with a tracked
+`AGENTS.md`. It refuses local Git filters, lazy remotes, replace refs and grafts.
+It copies the history of HEAD only, with no remote, hooks or shared objects, to
+`~/.avengers-controlled/animecore-<random>`.
+
+`grant` shows the full contract: source commit, policy files, backlog, data
+transfers, limits, tool and provider fingerprints, risks and policy dispositions.
+`review_lines` lists policy lines that need attention. These are hints from a
+pattern matcher. Read the policy files, and do not grant if one forbids these
+actions. A file marked "not classified" must be read in full.
+
+Policy files are `AGENTS.md` and `CLAUDE.md` at any depth, `.claude/rules/`, and
+Markdown, JSON, YAML or TOML files in the root or a first-level folder whose name
+contains policy, governance, state, status, roadmap or budget. The list also includes BACKLOG.md, PLANS.md, START_CODEX.md, docs/AVENGERS_WORKFLOW.md, docs/PROJECT_CONTEXT.md and specs/INDEX.md. Rules kept elsewhere
+are pinned by the commit but not listed.
+
+| Command | Effect |
+|---|---|
+| `pause` | Finishes the current mission, then stops. Ctrl-C during `run` does the same |
+| `resume` | Rechecks all evidence, clears the pause and continues |
+| `revoke` | Permanent. Stops at the next guard, but cannot recall a request already sent |
+| `status` | Prints saved progress. It does not recheck evidence |
+
+## Limits and stops
+
+- The grant works once and expires 24 hours after `prepare`.
+- `--seconds` sets the wall budget, at most 3,600. It starts at the first run and
+  includes pauses.
+- Each mission reserves two provider invocations before it is created. The supervisor
+  never retries. Notes are limited to 16 KiB.
+- One grant can be active per project. Clones that share root commits count as the
+  same project. One host lock is shared with Fleet.
+- The source is rechecked at the start of each command and before each mission.
+  Grant, clone, tools and providers are also rechecked around each provider call.
+
+A FAIL, a provider error, a failed check or an interrupted mission freezes the
+project. Nothing is replayed. Inspect the `*.mission` record, `revoke`, and prepare a
+new project. If only the promotion was interrupted, `run` reuses the finished evidence.
+
+## What a verified note means
+
+The review is bound to the exact commit. The trusted check confirms one added regular
+file, its bytes and its parent commit. It does not test facts, and no executable
+code is checked. The operator must still review every note and commit.
+
+## Known limitations
+
+- Any process of the same user can forge or roll back local state, or delete the
+  revocation file. Use a trusted machine and a trusted source.
+- The deadline watchdog ends the supervisor at once. A client request that is already
+  running may outlive it.
+- Provider calls need macOS, native clients and subscription logins. The clients are
+  trusted, not contained. Codex may retry a request internally. See the header of
+  `note_provider.py` for client selection and further limits.
+- Secret detection is a pattern match. It can miss secrets, and it can freeze a
+  project over harmless text such as `token: 5`.
+- Each mission checks out the full project tree. Large repositories need the disk space.
+- Homes are never deleted automatically.

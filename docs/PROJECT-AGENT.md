@@ -1,4 +1,7 @@
-# Project Agent Factory · alpha
+# Project Agent Factory
+
+For scoped cross-graph execution see the [AnimeCore supervisor](ANIMECORE.md).
+Its separate operator grant is never inferred from this planning profile.
 
 The factory creates a local planning profile for a selected project. It cannot
 approve a mission, rewrite instructions, start a provider or certify prior work.
