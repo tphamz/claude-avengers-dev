@@ -1,4 +1,4 @@
-# Project supervision after the AnimeCore pilot
+# Project supervision
 
 The alpha factory hardcodes every objective as a founder checkpoint even
 for purely local planning. Supersede that alpha rule only for routine
@@ -38,6 +38,6 @@ ordinary projects. The controlled lab grant applies only to its fixture.
    original conflict tests' safety intent with explicit review holds.
    No bypass of existing project rules. No claim of live auto-approval.
 
-Codex independently checks the AnimeCore pilot and clean projects, both
+Codex independently checks existing and clean projects, both
 layouts and full suite, then CI. Keep changes small. No editing existing
 profiles, operator actions, live research, spending or project changes.

@@ -11,7 +11,7 @@ from unittest.mock import Mock, mock_open, patch
 SCRIPTS = Path(__file__).resolve().parents[1] / "plugins/codex/skills/avengers-project/scripts"
 sys.path.insert(0, str(SCRIPTS))
 try:
-    import animecore as ac
+    import project_loop as ac
 finally:
     sys.path.pop(0)
 
@@ -20,7 +20,7 @@ BACKLOG = [dict(id="cache-notes", brief="Summarize cache tradeoffs.", requires=[
            dict(id="cache-plan", brief="Outline a measurement plan.", requires=["cache-notes"])]
 
 
-class AnimeCore(unittest.TestCase):
+class ProjectLoop(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -37,12 +37,15 @@ class AnimeCore(unittest.TestCase):
         self.identity = self.double("identity", return_value={"codex": "fixture", "claude": "fixture"})
         self.build = self.double("build", side_effect=lambda brief, context: f"Note on: {brief}")
         self.review = self.double("review", return_value=True)
-        self.root = self.tmp / "AnimeCore"
+        self.source("sample", {"AGENTS.md": "Ask the owner before publishing.\n"})
+
+    def source(self, name, files):
+        self.root = self.tmp / name
         self.root.mkdir()
         ac.git(self.root, "init", "-q", "--template=", "-b", "main")
-        (self.root / "AGENTS.md").write_text("# AnimeCore\n\nAsk the owner before publishing.\n")
-        for name in ("DEVELOPMENT_POLICY.md", "PROJECT_STATE.md"):
-            (self.root / name).write_text("Verified")
+        for path, text in files.items():
+            (self.root / path).parent.mkdir(exist_ok=True)
+            (self.root / path).write_text(text)
         self.commit("Start")
 
     def double(self, name, **options):
@@ -108,6 +111,20 @@ class AnimeCore(unittest.TestCase):
         self.assertEqual(ac.manage(home, "run"), report)
         self.assertEqual(self.build.call_count, 2)
         self.assertNotIn("tradeoffs", json.dumps(report))
+
+    def test_grant_cannot_cross_repositories(self):
+        first = self.ready()
+        self.source("other", {"CLAUDE.md": "Require independent review."})
+        second = self.ready()
+        f.save(second / "grant", f.load_state(first / "grant"))
+        self.blocked("Grant mismatch", second)
+        self.assertFalse(self.build.called or self.review.called)
+
+    def test_ignored_root_policy_cannot_disappear(self):
+        self.source("hidden", {"AGENTS.md": "Review.", ".gitignore": "/CLAUDE.md\n"})
+        (self.root / "CLAUDE.md").write_text("Disallow external providers.")
+        with self.assertRaisesRegex(f.GateError, "Untracked root"):
+            self.prepare()
 
     def test_denied_authority(self):
         home = self.prepare()
@@ -290,6 +307,57 @@ class AnimeCore(unittest.TestCase):
             ac.check_backlog(dict(version=1, objectives=[dict(good, brief="api_key=abc")]))
         with self.assertRaises(f.GateError):
             self.prepare(approved=True)
+
+    def test_unrelated_projects(self):
+        for name, path in (("tide-tables", "AGENTS.md"), ("bread-ledger", "CLAUDE.md")):
+            with self.subTest(path=path):
+                self.source(name, {path: f"Rules for {name}.\n", "main.py": "raise SystemExit(1)\n"})
+                home = self.ready()
+                self.assertEqual(list(f.load_state(home / "proposal")["source"]["policy"]), [path])
+                self.assertEqual(ac.manage(home, "run")["progress"], "2/2")
+
+    def test_missing_or_linked_instructions(self):
+        self.source("plain", {".gitignore": "/CLAUDE.md\n", "README.md": "Text\n", "pkg/AGENTS.md": "Rules\n"})
+        (self.root / "CLAUDE.md").write_text("Ignored by Git, so not tracked\n")
+        with self.assertRaisesRegex(f.GateError, "tracked root AGENTS.md or CLAUDE.md"):
+            self.prepare()
+        (self.root / "AGENTS.md").symlink_to("README.md")
+        self.commit("Link")
+        with self.assertRaisesRegex(f.GateError, "linked"):
+            self.prepare()
+
+    def test_policy_files_are_pinned_and_revalidated(self):
+        name = "handbook/rules.txt"
+        self.source("policies", {"CLAUDE.md": "Rules\n", name: "Ask first.\n"})
+        self.assertNotIn(name, f.load_state(self.prepare() / "proposal")["source"]["policy"])
+        home = self.prepare(policy_files=[name])
+        source = f.load_state(home / "proposal")["source"]
+        self.assertEqual((source["policy_files"], set(source["policy"])), ([name], {"CLAUDE.md", name}))
+        self.grant(home)
+        # Hidden from git status, so only the explicit pin can notice the change.
+        ac.git(self.root, "update-index", "--assume-unchanged", name)
+        (self.root / name).write_text("Never ask.\n")
+        self.blocked("Changed policy file", home)
+        self.assertFalse(self.build.called)
+        (self.root / name).write_text("Ask first.\n")
+        self.assertEqual(ac.manage(home, "run")["progress"], "2/2")
+
+    def test_rejected_policy_files(self):
+        for files in (None, "rules.txt", {}, [1], [""], ["/etc/hosts"], ["../x.md"], ["a/../b.md"], ["./x.md"],
+                      ["a//b.md"], ["a/"], ["a\\b.md"], [".env"], ["x.md", "x.md"],
+                      [f"p{i}.md" for i in range(ac.POLICY_LIMIT + 1)]):
+            with self.subTest(files=files), self.assertRaisesRegex(f.GateError, "unique, safe"):
+                self.prepare(policy_files=files)
+        self.source("policies", {"CLAUDE.md": "Rules\n", "handbook/rules.txt": "Ask first.\n",
+                                 "handbook/big.txt": "x" * (ac.inventory.FILE_LIMIT + 1)})
+        (self.root / "handbook/link.txt").symlink_to("rules.txt")
+        (self.root / "alias").symlink_to("handbook")
+        self.commit("Links")
+        for name, message in (("handbook/none.txt", "not tracked"), ("handbook", "not tracked"),
+                              ("handbook/RULES.txt", "not tracked"), ("alias/rules.txt", "not tracked"),
+                              ("handbook/link.txt", "linked"), ("handbook/big.txt", "too large")):
+            with self.subTest(name=name), self.assertRaisesRegex(f.GateError, message):
+                self.prepare(policy_files=[name])
 
     def test_unsafe_source(self):
         ac.git(self.root, "config", "filter.x.clean", "false")

@@ -1,7 +1,7 @@
 # Controlled Project Agent RC
 
 This experimental POSIX lab only authorizes arithmetic fixtures. The separate
-[AnimeCore supervisor](ANIMECORE.md) uses a different grant and storage namespace.
+[project loop](PROJECT-LOOP.md) uses a different grant and storage namespace.
 Use a trusted checkout, system Git, Python 3.9+ and a private local account.
 No existing repository, imported plan, paid provider, shell command, external
 service or production target is eligible. The alpha planner and beta simulation

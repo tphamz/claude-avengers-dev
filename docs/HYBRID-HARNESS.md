@@ -70,7 +70,7 @@ The reviewer is fresh, requests `--sandbox read-only`, uses a JSON output schema
 - Verify actual `codex exec` schema, sandbox, credentials, output file behavior, no write access for external Captain and no unexpected API billing.
 - Test clean pass, malformed response, missing CLI, stale commit, dirty tree, failed test, interruption, concurrent runner, review retry exhaustion, and unauthorized approval attempts; distinguish gate guarantees from human conventions.
 - Review path handling, subprocess timeout/child cleanup, Git hooks/config, state tampering and ignored files. Confirm no agent can access production credentials. Treat any missing permission enforcement as a blocker for unattended runs.
-- Measure a small two-provider mission before refactoring existing workflows. Confirm no push or merge is performed by the runner. Do not start Manga2Anime GPU provisioning yet.
+- Measure a small two-provider mission before refactoring existing workflows. Confirm no push or merge is performed by the runner. Do not start GPU provisioning yet.
 
 ## Graph pilot (expanded patch)
 

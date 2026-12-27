@@ -1,6 +1,7 @@
-# AnimeCore project supervisor
+# Project loop
 
-Experimental, macOS, Python 3.9+. One operator decision covers a small backlog of
+Experimental, macOS, Python 3.9+. Works with any clean Git project that tracks a root
+`AGENTS.md` or `CLAUDE.md`. One operator decision covers a small backlog of
 engineering research notes. The supervisor then generates one Fleet mission after
 another, each starting at the last verified candidate. Codex builds each note and
 Claude reviews it, through `note_provider.py`.
@@ -12,12 +13,15 @@ accepts. Ordinary Fleet approval and acceptance, and the controlled lab, are sep
 ## Backlog
 
 ```json
-{"version": 1, "objectives": [
+{"version": 1, "policy_files": ["handbook/rules.txt"], "objectives": [
   {"id": "cache-notes", "brief": "Summarize cache tradeoffs.", "requires": []},
   {"id": "cache-plan", "brief": "Outline a measurement plan.", "requires": ["cache-notes"]}
 ]}
 ```
 
+- `policy_files` (optional): exact relative paths of further policy files to pin and show
+  at `grant`. Each must be a unique, tracked, regular file of at most 256 KiB. Links,
+  traversal and names that look sensitive are refused, as are most hidden paths.
 - 1 to 8 objectives. No other fields are allowed.
 - `id`: lowercase slug, at most 48 characters. The note is `docs/engineering/<id>.txt`,
   which must not exist yet.
@@ -28,20 +32,20 @@ accepts. Ordinary Fleet approval and acceptance, and the controlled lab, are sep
 ## Operator steps
 
 ```sh
-ac=plugins/codex/skills/avengers-project/scripts/animecore.py
-python3 -I -B "$ac" prepare /path/to/AnimeCore backlog.json   # prints the home
-python3 -I -B "$ac" grant HOME
-python3 -I -B "$ac" run HOME
-python3 -I -B "$ac" status HOME
+loop=plugins/codex/skills/avengers-project/scripts/project_loop.py
+python3 -I -B "$loop" prepare /path/to/project backlog.json   # prints the home
+python3 -I -B "$loop" grant HOME
+python3 -I -B "$loop" run HOME
+python3 -I -B "$loop" status HOME
 ```
 
 `HOME` is the `home` value that `prepare` prints, or its last path component. Only the operator may type the
 grant challenge. No agent may do it for them.
 
-`prepare` needs a clean, full (not shallow) AnimeCore Git root with a tracked
-`AGENTS.md`. It refuses local Git filters, lazy remotes, replace refs and grafts.
+`prepare` needs a clean, full (not shallow) Git root with a tracked `AGENTS.md` or
+`CLAUDE.md`. It refuses local Git filters, lazy remotes, replace refs and grafts.
 It copies the history of HEAD only, with no remote, hooks or shared objects, to
-`~/.avengers-controlled/animecore-<random>`.
+`~/.avengers-controlled/loop-<random>`.
 
 `grant` shows the full contract: source commit, policy files, backlog, data
 transfers, limits, tool and provider fingerprints, risks and policy dispositions.
@@ -49,10 +53,14 @@ transfers, limits, tool and provider fingerprints, risks and policy dispositions
 pattern matcher. Read the policy files, and do not grant if one forbids these
 actions. A file marked "not classified" must be read in full.
 
-Policy files are `AGENTS.md` and `CLAUDE.md` at any depth, `.claude/rules/`, and
-Markdown, JSON, YAML or TOML files in the root or a first-level folder whose name
-contains policy, governance, state, status, roadmap or budget. The list also includes BACKLOG.md, PLANS.md, START_CODEX.md, docs/AVENGERS_WORKFLOW.md, docs/PROJECT_CONTEXT.md and specs/INDEX.md. Rules kept elsewhere
-are pinned by the commit but not listed.
+Both root instruction files must be tracked when present, even if Git ignores one. Each policy file is limited to 256 KiB.
+
+Policy files found automatically are `AGENTS.md` and `CLAUDE.md` at any depth,
+`.claude/rules/`, root `BACKLOG.md` and `PLANS.md`, and Markdown, JSON, YAML or TOML
+files in the root or a first-level folder whose name contains policy, governance,
+state, status, roadmap or budget. Name rules kept elsewhere in `policy_files`.
+Otherwise they are pinned by the commit but not shown. At most 64 policy files in
+total, all regular files. A linked `AGENTS.md` or `CLAUDE.md` is refused.
 
 | Command | Effect |
 |---|---|
