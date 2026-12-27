@@ -111,12 +111,41 @@ def agent_text(project, result):
                    f"At most {graph['limits']['total']} concurrent slots, "
                    f"{graph['max_rounds']} normal rounds and "
                    f"{graph.get('warning_retries', 0)} extra local warning retries per builder.")
+    planning = result["planning"]
+    action, stop = planning["next_action"], planning["stop"]
+    # JSON-quote IDs. Objectives that were never compiled may contain newlines.
+    checkpoints = json.dumps(policy["checkpoints"]) if policy["checkpoints"] else "none"
+    stopped = f" at {json.dumps(stop['objective'])}" if stop["objective"] is not None else ""
+    review = policy["policy_review"]
+    hold = "Policy review: no conflicting or unresolved clause was detected."
+    if review:
+        places = ", ".join(f"{row['source']}:{row['line']}" for row in review[:20])
+        more = f" and {len(review) - 20} more" if len(review) > 20 else ""
+        hold = (f"Policy review required before acting: {len(review)} conflicting or unresolved "
+                f"findings at {places}{more}. The supervision mode does not clear them.")
+        hold += (f" See planning.review_groups for {len(planning['review_groups'])} groups. "
+                 "These are review hints, not individual approval requests.")
+    counts = {}
+    for row in policy["restrictions"]:
+        counts[row["label"]] = counts.get(row["label"], 0) + 1
+    restrictions = ", ".join(f"{count} {label}" for label, count in counts.items()) or "none"
     return f"""# Project agent · {project}
 
 Private planning profile. No grant, execution or change to project rules.
 
-Requested supervision: {policy['requested_mode']}. Effective supervision: human-in-the-loop.
-Every objective needs a human checkpoint. Current proposed objective ID: {selected}.
+Requested supervision: {policy['requested_mode']}. Effective supervision: {policy['effective_mode']}.
+Routine checkpoints (objective IDs): {checkpoints}.
+{hold}
+
+Next action: {action['kind']}. {action['instruction']}
+Objectives for this action: {json.dumps(action['objectives']) if action['objectives'] else 'none'}.
+Planning stopped: {stop['reason']}{stopped}.
+Scope: {planning['scope']}. Do not ask again for routine planning that needs no checkpoint.
+Gates that always remain: {'; '.join(planning['gates'])}.
+Recorded restrictions: {restrictions}. See supervision.restrictions in roadmap.json for
+source lines. Read protected and unclassified lines before acting on any plan.
+
+Manual preview objective ID: {selected}. A preview does not clear a checkpoint or policy review.
 
 Use roadmap.json for objectives, input IDs, prerequisites, acceptance criteria and checks.
 Resolve IDs against inventory.json and recheck the selected files and hashes locally.
@@ -181,7 +210,7 @@ def run(args):
     if not isinstance(choice, dict) or choice.get("mode") not in supervision.MODES:
         raise Problem("Provide supervision.mode and milestones in the request.")
     audit = supervision.audit(root, sources, choice["mode"])
-    result = roadmap.plan(request, assessed, audit, root=root)
+    result = roadmap.prepare(request, assessed, audit, root=root)
     result.update(project=request["id"], request_sha256=revision,
                   audit_issues=audit["issues"], recognition_counts=audit["counts"],
                   objectives=[{k: v for k, v in item.items() if k != "package"}

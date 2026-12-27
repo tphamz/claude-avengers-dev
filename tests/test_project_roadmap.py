@@ -171,12 +171,90 @@ class RoadmapTests(unittest.TestCase):
             self.assertTrue(result["manual_dry_run"])
             policy = result["supervision"]
             self.assertEqual((policy["requested_mode"], policy["requested_checkpoints"]), (mode, expected))
-            self.assertEqual(policy["effective_mode"], "human-in-the-loop")
-            self.assertEqual(policy["checkpoints"], ["a", "b", "z"])
+            self.assertEqual((policy["effective_mode"], policy["checkpoints"]), (mode, expected))
+            self.assertEqual(result["eligible"], ["a", "b", "z"])
             self.assertFalse(policy["execution_authorized"])
             self.assertEqual(policy["restrictions"][0]["label"], "unclassified")
+            self.assertEqual(policy["policy_review"], [])
         del self.request["supervision"]
-        self.assertIsNone(self.assert_stopped()["supervision"]["requested_mode"])
+        policy = self.assert_stopped()["supervision"]
+        self.assertIsNone(policy["requested_mode"])
+        self.assertEqual(policy["effective_mode"], "human-in-the-loop")
+        self.assertEqual(policy["checkpoints"], ["a", "b", "z"])
+
+    def prepare(self):
+        with patch("subprocess.Popen", side_effect=AssertionError("dispatch")):
+            result = roadmap.prepare(self.request, self.inventory, self.audit, root=self.root)
+        planning = result["planning"]
+        self.assertFalse(planning["execution_authorized"])
+        self.assertTrue(result["manual_dry_run"])
+        # The batch is additive. The manual preview is exactly plan().
+        self.assertEqual({k: v for k, v in result.items() if k != "planning"}, self.plan())
+        return planning, [row["objective"] for row in planning["batch"]]
+
+    def supervise(self, mode, *milestones):
+        self.request["supervision"] = dict(mode=mode, milestones=list(milestones))
+        self.refresh()
+
+    def test_batch_order_and_checkpoints(self):
+        import fleet
+        for mode, milestones, expected, action, targets, reason, stopped in (
+                ("human-in-the-loop", [], [], "checkpoint", ["a"], "checkpoint", "a"),
+                ("milestone", ["a"], [], "checkpoint", ["a"], "checkpoint", "a"),
+                ("milestone", ["b"], ["a"], "ready_dry_plans", ["a"], "checkpoint", "b"),
+                ("milestone", ["z"], ["a", "b"], "ready_dry_plans", ["a", "b"], "checkpoint", "z"),
+                ("autonomous", [], ["a", "b", "z"], "ready_dry_plans", ["a", "b", "z"],
+                 "all_planned", None)):
+            with self.subTest(mode=mode, milestones=milestones):
+                self.supervise(mode, *milestones)
+                before = deepcopy(self.request)
+                planning, batch = self.prepare()
+                self.assertEqual(self.prepare(), (planning, batch))
+                self.assertEqual(self.request, before)
+                self.assertEqual(batch, expected)
+                for row in planning["batch"]:
+                    self.assertEqual(row["graph"], fleet.normalize(row["graph"]))
+                    self.assertEqual(row["graph"]["id"], row["objective"])
+                self.assertEqual((planning["next_action"]["kind"], planning["next_action"]["objectives"]),
+                                 (action, targets))
+                self.assertEqual(planning["stop"], {"reason": reason, "objective": stopped})
+
+    def test_batch_leaves_out_blocked_work(self):
+        self.supervise("autonomous")
+        self.items.append(objective("child", 9, ["a"]))
+        self.items.append(objective("claimed", 9, status="reported"))
+        self.items[1]["inputs"] = {"decision": SHA, "missing": SHA}
+        planning, batch = self.prepare()
+        self.assertEqual(batch, ["a", "z"])
+        self.assertEqual(planning["stop"], {"reason": "blocked", "objective": None})
+        self.supervise("milestone", "child")  # A blocked milestone releases nothing.
+        self.assertEqual(self.prepare(), (planning, batch))
+        (self.root / "choice.md").write_bytes(b"Changed")
+        self.refresh()
+        planning, batch = self.prepare()
+        self.assertEqual(batch, [])
+        self.assertEqual(planning["next_action"]["kind"], "blocked")
+
+    def test_batch_stops_at_invalid_later_package(self):
+        self.supervise("autonomous")
+        self.items[0]["package"]["units"][0]["check_argv"] = []
+        planning, batch = self.prepare()
+        self.assertEqual(batch, ["a", "b"])
+        self.assertEqual(planning["stop"], {"reason": "invalid_package", "objective": "z"})
+
+    def test_no_batch_on_audit_gap_or_missing_mode(self):
+        self.supervise("autonomous")
+        self.audit = dict(self.audit, complete=False)
+        for missing in (False, True):
+            if missing:
+                self.refresh()
+                del self.request["supervision"]
+            with self.subTest(missing=missing), patch.object(
+                    roadmap, "_compile", side_effect=AssertionError("compiled")):
+                planning, batch = self.prepare()
+                self.assertEqual(batch, [])
+                self.assertEqual(planning["next_action"]["kind"], "blocked")
+                self.assertEqual(planning["stop"]["reason"], "blocked")
 
     def test_mandatory_audit_before_compilation(self):
         with self.assertRaises(TypeError):
@@ -219,18 +297,39 @@ class RoadmapTests(unittest.TestCase):
                     self.audit.update(complete=True, issues=[])
                     self.assert_stopped()
 
+    def test_review_groups_keep_every_location_without_repeating_the_prompt(self):
+        self.request["sources"].append(dict(id="rules", kind="workflow", path="AGENTS.md"))
+        (self.root / "AGENTS.md").write_text("Ask before each task.\nAsk before each task.\n")
+        self.supervise("autonomous")
+        planning, batch = self.prepare()
+        self.assertFalse(batch)
+        self.assertEqual(planning["next_action"]["kind"], "policy_review")
+        self.assertEqual(planning["review_groups"], [
+            dict(label="conflicts", category="engineering", lines_by_source={"rules": [1, 2]})])
+
     def test_manual_only_even_with_complete_coverage(self):
         self.request["supervision"]["mode"] = "autonomous"
         self.request["sources"].append(dict(id="rules", kind="workflow", path="CLAUDE.md"))
-        for line in ("Ask before each task.", "Check with Tony before each task.", "Payments", "Don’t commit code"):
-            (self.root / "CLAUDE.md").write_text(line)
-            self.refresh()
-            result = self.plan()
-            self.assertTrue(result["graph"])
-            policy = result["supervision"]
-            self.assertEqual(policy["checkpoints"], ["a", "b", "z"])
-            self.assertFalse(policy["execution_authorized"])
-            self.assertTrue(any(r["source"] == "rules" and r["line"] == 1 for r in policy["restrictions"]))
+        for line, label, held in (("Ask before each task.", "conflicts", True),
+                                  ("Check with Tony before each task.", "unresolved", True),
+                                  ("Payments", "protected", False),
+                                  ("Don’t commit code", "unclassified", False)):
+            with self.subTest(line=line):
+                (self.root / "CLAUDE.md").write_text(line)
+                self.refresh()
+                result = self.plan()
+                self.assertTrue(result["graph"])
+                policy = result["supervision"]
+                self.assertFalse(policy["execution_authorized"])
+                found = [r for r in policy["restrictions"] if r["source"] == "rules"]
+                self.assertEqual([(r["line"], r["label"]) for r in found], [(1, label)])
+                self.assertEqual(policy["policy_review"], found if held else [])
+                planning, batch = self.prepare()
+                self.assertEqual(batch, [] if held else ["a", "b", "z"])
+                self.assertEqual(planning["next_action"]["kind"],
+                                 "policy_review" if held else "ready_dry_plans")
+                self.assertEqual(planning["stop"]["reason"],
+                                 "policy_review" if held else "all_planned")
         (self.root / "CLAUDE.md").write_text("**@./policy.md**")
         self.refresh()
         self.audit.update(complete=True, issues=[])
@@ -238,7 +337,8 @@ class RoadmapTests(unittest.TestCase):
 
     def test_supervision_rejects_invalid_choices(self):
         for mode, milestones in (("auto", []), ("milestone", []), ("milestone", ["a", "a"]),
-                                 ("autonomous", ["unknown"]), ("human-in-the-loop", "a")):
+                                 ("autonomous", ["unknown"]), ("human-in-the-loop", "a"),
+                                 ("autonomous", ["a"]), ("human-in-the-loop", ["a"])):
             self.request["supervision"] = dict(mode=mode, milestones=milestones)
             with self.subTest(mode=mode, milestones=milestones), self.assertRaises(ValueError):
                 self.plan()
