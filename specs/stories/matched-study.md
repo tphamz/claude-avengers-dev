@@ -83,3 +83,18 @@ Codex runs tests in an isolated HOME, full python3 -m unittest discover -s
 tests -v, checks actual CLI preflight without a grant, replays the retained
 bundle, reviews every change and reports evidence and open risks. No operator
 authority may be exercised by Codex or Claude. No tag or production activation.
+
+## C. macOS CLI containment qualification
+
+Separately test the actual installed CLI executables in a fail-closed offline
+profile. No external services or live inference. In a fresh scratch HOME
+and cwd, with minimal environment, stdin disconnected and descriptors closed,
+verify each binary starts (--version) and cannot see a logged-in identity.
+Do not give the worker the supervisor HOME, keys, hooks, tokens, plugins,
+writable code or shared files. Require denial of reads and writes outside the
+scratch area, launching another program and outbound sockets. Probe the same
+policy with a trusted local program, private canary and loopback listener.
+No blanket file-data access, networking or default allow. Never retry an
+unsandboxed process. Record binary digests, versions and denial outcomes only.
+Separate offline containment from live credentialed inference. The latter
+requires a separate trusted service, not weakened permissions.
