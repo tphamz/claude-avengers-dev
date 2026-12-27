@@ -1,0 +1,11 @@
+{
+  "kind": "redacted-local-observation",
+  "sources": 12,
+  "excluded": 1,
+  "reported": 2,
+  "objectives": 7,
+  "selected_count": 1,
+  "blocked": 6,
+  "authenticated_ancestor_builds": 5,
+  "execution_authorized": false
+}

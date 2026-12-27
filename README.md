@@ -297,6 +297,7 @@ Use `/avengers-dev:avengers-project` in Claude Code or the `avengers-project` sk
 [Project onboarding](docs/PROJECT-AGENT.md) covers inputs, private bundle creation and supervision limits.
 [Offline beta simulation](docs/PROJECT-SIMULATION.md) exercises roadmap recovery with synthetic results.
 [Controlled RC lab](docs/PROJECT-RC.md) exercises bounded grants on disposable Git fixtures.
+[3.0 qualification](docs/V3-QUALIFICATION.md) records benchmark results, migration steps and open release gates.
 
 ## Experimental hybrid graph harness
 
