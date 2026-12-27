@@ -100,6 +100,8 @@ Hybrid is `partial` where only the Claude side works. Reasons and limits:
   the single modes run one build with its review and check, not a full graph.
 - **Fleet review adapter:** the hybrid test covers Codex as reviewer, which is the
   default. Claude as reviewer in hybrid has no test.
+  Unlike the single-mode test, it only returns a PASS and does not check the findings
+  schema.
 - **Fleet squad and routing:** the test checks the reviewer's provider in all three
   modes. It checks that a squad cannot omit the reviewer only in hybrid.
 - **Fleet resource limits:** the test checks which tasks are admitted, in hybrid only.
