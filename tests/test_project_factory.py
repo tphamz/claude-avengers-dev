@@ -55,6 +55,25 @@ class FactoryTests(unittest.TestCase):
     def init(self, output, mode="autonomous", **kwargs):
         return self.invoke("init", output, "--mode", mode, **kwargs)
 
+    def test_skill_entrypoints_match_across_marketplaces(self):
+        import re
+        for manifest, prefix, base in (
+                (".claude-plugin/marketplace.json", "${CLAUDE_PLUGIN_ROOT}/", ROOT),
+                (".agents/plugins/marketplace.json", "", PLUGIN / SCRIPT.parent.parent)):
+            plugins = json.loads((ROOT / manifest).read_text())["plugins"]
+            source = next(x["source"] for x in plugins if x["name"] == "avengers-dev")
+            package = ROOT / (source if isinstance(source, str) else source["path"])
+            skill = package / SCRIPT.parent.parent / "SKILL.md"
+            text = skill.read_text()
+            self.assertIn("name: avengers-project", text.split("---")[1].splitlines())
+            path = re.search(r'python3 -I -B "([^"]+)"', text).group(1)
+            self.assertTrue(path.startswith(prefix))
+            self.assertEqual((base / path[len(prefix):]).resolve(), self.script.resolve())
+            if prefix:
+                workflow = text.split("\n1. ", 1)[1]
+            else:
+                self.assertEqual(workflow, text.split("\n1. ", 1)[1])
+
     def test_provider_layouts_and_privacy(self):
         wrapper = (ROOT / "skills/avengers-project/SKILL.md").read_text()
         self.assertIn("${CLAUDE_PLUGIN_ROOT}/plugins/codex/" + str(SCRIPT), wrapper)
