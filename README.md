@@ -26,11 +26,13 @@ flowchart TB
 
 | If you want to… | Claude Code | Codex | Result |
 |---|---|---|---|
-| Develop from a specification | `/avengers-dev:sdd` or `/avengers-dev:bmad` | Native workflow belongs to Claude Code | Reviewed change and updated artifacts |
+| Develop from a specification | `/avengers-dev:sdd` or `/avengers-dev:bmad` | Claude Code only today, planned for Codex | Reviewed change and updated artifacts |
 | Plan a project | `/avengers-dev:avengers-project` | `avengers-project` | Private `AGENT.md` and eligible dry plans |
 | Plan or review a particular change | IronMan coordinates the crew | `tony-stark` or `captain-review` | Proposed work packages or findings on a commit range |
 | Schedule independent work | `/avengers-dev:avengers-fleet` | `avengers-mission` | A graph with separate worktrees and evidence |
 | Run a bounded series of research notes | `avengers-project` | `avengers-project` | One private text candidate per objective. Live runs require both clients. |
+
+[Provider independence](docs/PROVIDER-INDEPENDENCE.md) shows what works in each mode and what is planned.
 
 **Example.** A change needs an API and a client. If the contract is already fixed, Fleet can schedule both builds independently. If the client needs the API result, declare the dependency. The client then waits for the API commit to pass review and checks. A separate integration candidate tests the combined result.
 

@@ -164,6 +164,12 @@ exact-commit verification, resource limits and final acceptance are mandatory.
 
 *"Avengers, assemble!" - Tony Stark*
 
+## Provider independence
+
+Do not add a second copy of a workflow rule. Until the shared core exists, extend the
+existing source. No feature may require a second provider unless hybrid was chosen.
+See [docs/PROVIDER-INDEPENDENCE.md](docs/PROVIDER-INDEPENDENCE.md).
+
 ## Standalone plugin boundary
 
 Before design and again before merge, identify which repository owns each change.

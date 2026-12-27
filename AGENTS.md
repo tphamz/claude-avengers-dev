@@ -4,6 +4,12 @@ Maintain the existing Claude plugin and its native SDD/BMAD behavior. The experi
 
 Tony Stark proposes architecture, threat/assembly choices and an execution graph. Captain independently reviews exact commits in fresh sessions. No agent impersonates the operator or approves its own work. Preserve native user approval gates, keep source and test evidence commit-bound, do not push or merge without explicit authorization, and never run paid workloads without approval. The graph scheduler owns concurrency; do not spawn nested agents inside scheduled nodes. Use `python3 -m unittest discover -s tests -v` and record actual results. Do not claim that untested CLI adapters or SDD/BMAD parallel conversion are complete.
 
+## Provider independence
+
+Do not add a second copy of a workflow rule. Until the shared core exists, extend the
+existing source. No feature may require a second provider unless hybrid was chosen.
+See [docs/PROVIDER-INDEPENDENCE.md](docs/PROVIDER-INDEPENDENCE.md).
+
 ## Standalone plugin boundary
 
 Before design and again before merge, identify which repository owns each change.
