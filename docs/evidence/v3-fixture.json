@@ -1,11 +1,20 @@
 {
-  "schema": 1,
+  "schema": 2,
+  "identity": {
+    "commit": "bd828934fb634bc7bfb7949daf6ebff7021762fe",
+    "harness_sha256": "4b8e558cb98836275d4129a0de928535bc17cc51e4cc11ea69b907b860125ebd",
+    "os": "Darwin",
+    "os_version": "24.6.0",
+    "architecture": "arm64",
+    "python": "3.14.7"
+  },
   "provenance": "local-test-doubles",
   "trials": [
     [
       {
         "mode": "serial",
-        "seconds": 1.4598,
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 1.499,
         "starts": 1,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -28,8 +37,9 @@
         "verified": 3
       },
       {
-        "mode": "mission",
-        "seconds": 7.484,
+        "mode": "paused_project",
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 7.1461,
         "starts": 3,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -53,7 +63,8 @@
       },
       {
         "mode": "project",
-        "seconds": 5.728,
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 6.224,
         "starts": 1,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -78,8 +89,9 @@
     ],
     [
       {
-        "mode": "mission",
-        "seconds": 6.6164,
+        "mode": "paused_project",
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 6.9387,
         "starts": 3,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -103,7 +115,8 @@
       },
       {
         "mode": "project",
-        "seconds": 6.0464,
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 5.8911,
         "starts": 1,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -127,7 +140,8 @@
       },
       {
         "mode": "serial",
-        "seconds": 1.344,
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 1.4553,
         "starts": 1,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -153,7 +167,8 @@
     [
       {
         "mode": "project",
-        "seconds": 5.5927,
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 5.8325,
         "starts": 1,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -177,7 +192,8 @@
       },
       {
         "mode": "serial",
-        "seconds": 1.4199,
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 1.4313,
         "starts": 1,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -200,8 +216,9 @@
         "verified": 3
       },
       {
-        "mode": "mission",
-        "seconds": 6.9448,
+        "mode": "paused_project",
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 6.989,
         "starts": 3,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -227,7 +244,8 @@
     [
       {
         "mode": "serial",
-        "seconds": 1.3758,
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 1.4044,
         "starts": 1,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -250,8 +268,9 @@
         "verified": 3
       },
       {
-        "mode": "mission",
-        "seconds": 7.1214,
+        "mode": "paused_project",
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 7.4223,
         "starts": 3,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -275,7 +294,8 @@
       },
       {
         "mode": "project",
-        "seconds": 5.756,
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 5.9711,
         "starts": 1,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -300,8 +320,9 @@
     ],
     [
       {
-        "mode": "mission",
-        "seconds": 6.9168,
+        "mode": "paused_project",
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 7.2301,
         "starts": 3,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -325,7 +346,8 @@
       },
       {
         "mode": "project",
-        "seconds": 5.7204,
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 6.2947,
         "starts": 1,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -349,7 +371,8 @@
       },
       {
         "mode": "serial",
-        "seconds": 1.3994,
+        "git": "git version 2.50.1 (Apple Git-155)",
+        "seconds": 1.4386,
         "starts": 1,
         "source_tree": "5d8af54a9b3b02754df5caa00779352b4d519dc8",
         "outputs": {
@@ -375,19 +398,19 @@
   ],
   "seconds": {
     "serial": {
-      "median": 1.3994,
-      "minimum": 1.344,
-      "maximum": 1.4598
+      "median": 1.4386,
+      "minimum": 1.4044,
+      "maximum": 1.499
     },
-    "mission": {
-      "median": 6.9448,
-      "minimum": 6.6164,
-      "maximum": 7.484
+    "paused_project": {
+      "median": 7.1461,
+      "minimum": 6.9387,
+      "maximum": 7.4223
     },
     "project": {
-      "median": 5.728,
-      "minimum": 5.5927,
-      "maximum": 6.0464
+      "median": 5.9711,
+      "minimum": 5.8325,
+      "maximum": 6.2947
     }
   },
   "provider_calls": 0,

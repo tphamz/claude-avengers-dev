@@ -9,7 +9,7 @@ validated release based on fixture runs.
 
 1. Use a trusted checkout and a private POSIX account with Git and Python 3.9+.
    For Claude Code follow [installation](../README.md#installation). For Codex
-   use the [Fleet instructions](FLEET.md) and retain the whole plugins/codex
+   use the [Codex installation steps](HYBRID-HARNESS.md#install-and-verify) and retain the whole plugins/codex
    directory. The planner imports the sibling avengers-mission scripts.
    Test from the checkout before replacing any installed copy.
 2. Save the previous plugin versions, configuration, policy, active mission
@@ -52,30 +52,60 @@ Run from the repository root with no concurrent Fleet session.
 
 ```sh
 python3 -m unittest discover -s tests -v
-python3 -I -B tests/qualification_trials.py > /tmp/avengers-trials-$$.json
+OUT=$(mktemp)
+python3 -I -B tests/qualification_trials.py > "$OUT"
 ```
 
 The [recorded trials](evidence/v3-fixture.json) use the RC implementation at
-8a47f76, macOS arm64 and Python 3.14. Each of five blocks rotates the three
+8a47f76 and benchmark harness bd82893 on macOS arm64 with Python 3.14.7.
+The harness requires a clean checkout and records its digest, revision and
+platform. The regression test checks consistency, not authenticity of the timings. Each of five blocks rotates the three
 drivers. Every run starts with the same Git tree, introduces one arithmetic
 defect and verifies all three output trees. Each recorded review sequence
 is FAIL then PASS for left and PASS for right and join. Across 15 runs that
 gives 45 verified objectives and 15 successful repairs. No provider calls.
 
-| Driver | Median seconds | Range | Driver starts |
+| Driver | Median seconds | Range | Scripted invocations |
 | --- | ---: | ---: | ---: |
-| Sequential local calls | 1.3994 | 1.3440–1.4598 | 1 |
-| Fleet with mission pauses | 6.9448 | 6.6164–7.4840 | 3 |
-| Continuous project Fleet | 5.7280 | 5.5927–6.0464 | 1 |
+| Sequential local calls | 1.4386 | 1.4044–1.4990 | 1 |
+| Paused project Fleet | 7.1461 | 6.9387–7.4223 | 3 |
+| Continuous project Fleet | 5.9711 | 5.8325–6.2947 | 1 |
 
 The serial driver calls the fixture adapter directly, without Fleet persistence
 or independent authority checks. Both Fleet drivers use the same test-only
-terminal double and the same grant logic. The mission driver pauses between
-missions to measure restart overhead. It is a proxy for manual scheduling.
-Setup is excluded. Fleet timings include grant checks and persistence.
+terminal double and the same grant logic. The paused project driver stops between
+missions to measure restart overhead. This does not exercise manual Fleet.
+Repository setup is excluded. Both Fleet timings include test grant issuance,
+validation and persistence. The sequential timing excludes those steps.
 Driver starts cannot establish actual human actions or a speedup for real
 software projects. Tokens, human interventions and approval counts are unknown.
 Fault injection beyond the arithmetic defect is tested separately in the suite.
+
+## Compatibility and provenance
+
+[Baseline CI on 8a47f76](https://github.com/tphamz/claude-avengers-dev/actions/runs/52043125014)
+ran the following suites before the qualification changes. Candidate checks
+are tracked separately on the qualification PR.
+
+| Platform | Python | Passed | Skipped |
+| --- | --- | ---: | ---: |
+| Ubuntu 24.04 | 3.9 | 629 | 4 |
+| Ubuntu latest | 3.12 | 629 | 4 |
+| macOS latest | 3.12 | 631 | 2 |
+| Dedicated OpenSpec integration | CI environment | 52 | 0 |
+
+At bd82893, temporary Claude Code and Codex profiles installed and removed
+the local packages. Both packaged controlled.py scripts matched source and
+printed help. Plugin validation passed with nonfatal metadata and context
+warnings. No live profile was migrated.
+
+The [redacted reference summary](evidence/reference-summary.json) has SHA-256
+`8f96c88a85ec4d05b41a5a5a8afbe6c2fb494c047e066a49bf24552a8678ab34`.
+This private observation cannot be independently reproduced from this repo.
+One source was refused and excluded. The plan uses a curated request. A
+separate read-only check verified five authenticated records with accepted
+status and ancestor build commits. The planner itself kept reported work
+gated. The summary discloses counts only.
 
 ## Evidence by acceptance criterion
 
@@ -92,12 +122,19 @@ Fault injection beyond the arithmetic defect is tested separately in the suite.
 
 ## Provider and security evidence
 
-The one-file subscription smoke builds used disposable worktrees. Codex
+The one-file smoke builds used disposable worktrees with subscription logins
+reported by Codex 0.180.0-alpha.5.1 and Claude Code 2.1.358. Codex
 passed at candidate 40fe707 under the original checker. Claude's initial
 attempt hit a denied Python command and Fleet stopped. The revised smoke
 tool offers Write and Edit with a single-file permission rule and checks exact
 committed bytes before running them with isolated Python. Claude passed at
-candidate f35915d. Candidate objects were temporary. These are observations,
+candidate f35915d before strict MCP filtering was added.
+The wrapper now restricts built-in tools and ignores additional MCP configs.
+User settings remain active to preserve denial rules. Hooks, plugins,
+built-in MCP servers, broader permissions and authentication helpers can
+still apply. Neither the allow rule nor the content check confines a worker
+or proves the billing source. Use a trusted, reviewed profile. Neither CLI
+has been rerun live against the final wrapper. Candidate objects were temporary. These are observations,
 not reproducible Git refs or cost measurements. Repeating live trials needs
 separate quota authorization. The offline regression uses a fake CLI.
 
