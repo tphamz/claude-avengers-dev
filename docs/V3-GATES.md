@@ -60,7 +60,7 @@ the fixture grant to cover shell commands, user projects or infrastructure.
 
 ## Live provider trial
 
-Live tools were run on 4376b45 in private disposable Git worktrees. Before
+Live tools were run on 16f6190 in private disposable Git worktrees. Before
 launch, login status reported ChatGPT for Codex and Claude Max for Claude Code.
 API key variables were unset. Cost and tokens were not measured. A trusted
 profile remains necessary. User hooks and permissions can apply. The Claude
@@ -70,8 +70,12 @@ workspace sandbox. Neither interactive provider runs inside the numeric worker.
 The Claude builder passed the single-file smoke. In a separate trial a fresh
 tool-free Claude session rejected an incorrect assertion. Codex repaired it.
 The runner checked exact committed bytes and ran the test in isolated Python.
-A second tool-free Claude session passed the corrected commit. The full
-one-file source was supplied to both reviewers. This checks cross-provider
+A second tool-free Claude session passed the corrected commit. Both reviewers received the entire
+one-file source in fresh non-Git directories. The final trial used neutral
+commit titles, checked login modes and refused explicit provider overrides.
+It supersedes an earlier trial in which commit history could hint at the defect.
+Authentication status is not a billing attestation. Managed settings and local
+provider configuration are still trusted. This checks cross-provider
 repair in a dedicated smoke driver, not autonomous delegation by Fleet.
 
 Repetition consumes quota and requires authorization. Use new private output

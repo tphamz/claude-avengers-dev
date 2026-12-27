@@ -1,32 +1,39 @@
 {
-  "source": "4376b45",
+  "source": "16f619087fb4e707228de30e418638164b6e8baa",
   "providers": {
     "codex": {
       "provider": "codex",
-      "base": "d32a80ac578510fbc6ce36775cd2936aa6ac4d32",
-      "candidate": "817389348dcae44ee5138132cf07fcaf7eaf4000",
-      "sha256": "084337218072ccc35d8f926f3013f9cd3de142c837e4f256b404b55d0d579497",
+      "auth": {
+        "codex": "ChatGPT",
+        "claude": "max"
+      },
+      "base": "bd68cf2aaad7dbab3ca0421f280c36d09c4348ce",
+      "candidate": "0d5a81ae08977b94d40c24603505cc7d2dda6a2e",
+      "sha256": "2b23fb92717772787a4d45a113cea69b85d81dba8c5d01014012f3c67742cbdf",
       "reviews": [
         {
-          "commit": "d32a80ac578510fbc6ce36775cd2936aa6ac4d32",
+          "commit": "bd68cf2aaad7dbab3ca0421f280c36d09c4348ce",
           "verdict": "FAIL"
         },
         {
-          "commit": "817389348dcae44ee5138132cf07fcaf7eaf4000",
+          "commit": "0d5a81ae08977b94d40c24603505cc7d2dda6a2e",
           "verdict": "PASS"
         }
       ],
-      "elapsed": 11.974,
+      "elapsed": 13.152,
       "tokens": null,
       "cost": null
     },
     "claude": {
       "provider": "claude",
-      "base": "30d187e85e567949f46da12ce3da8e93232bee4d",
-      "candidate": "dfc801ccfc8c48e68c38414e847466f428909e3d",
-      "sha256": "3ec5bda3780b1bc708e141e1779187723394878a77b88991a38217da235e4d6f",
+      "auth": {
+        "claude": "max"
+      },
+      "base": "ae68c4700bd8f55e90300d83ff4864cf31247146",
+      "candidate": "fe59af0fe3aac7ffdf755446787059e57c3d78dd",
+      "sha256": "2a28b1e50c7d1ec3d430089a90fcd31aca8a7a693ba768fb248f42b20852adee",
       "reviews": [],
-      "elapsed": 3.9,
+      "elapsed": 4.121,
       "tokens": null,
       "cost": null
     }
@@ -61,5 +68,9 @@
     "project_acceptances": 0,
     "human_actions": null,
     "identical_workloads": false
+  },
+  "versions": {
+    "claude": "2.1.358",
+    "codex": "0.180.0-alpha.5.1"
   }
 }

@@ -19,6 +19,7 @@ class AdmissionTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         self.home = fixture.home
+        self.fixture = fixture
 
     def test_manual_preflight_same_three_contracts(self):
         p = f.load_state(self.home / "proposal")
@@ -47,3 +48,14 @@ class AdmissionTests(unittest.TestCase):
         m = f.new_state(self.home / "repo", rc.graph(self.home, "left"), self.home / "manual")
         with self.assertRaisesRegex(f.GateError, "Incomplete"):
             admissions.evidence(m, False)
+
+    def test_two_attempts_without_failed_review_do_not_prove_repair(self):
+        # Exercise the pure evidence reader on an isolated fixture result.
+        self.fixture.authorize()
+        rc.manage(self.home, "run")
+        m = f.load_state(self.home / "left.mission")
+        self.assertEqual(admissions.evidence(m, True)[1], (2, 2, 1))
+        prior = m["tasks"]["left-review"]["history"][0]["result"]
+        prior["review"].update(verdict="PASS", findings=[])
+        with self.assertRaisesRegex(f.GateError, "lineage"):
+            admissions.evidence(m, True)
