@@ -29,7 +29,7 @@ def smoke(provider, allow_smoke_edit=False):
             fleet.require(executable, "Claude CLI missing")
             wrapper = root / "claude"
             wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(executable)
-                               + """ --tools 'Write,Edit' --allowedTools 'Edit(test_smoke.py)' "$@"\n""")
+                               + """ --strict-mcp-config --tools 'Write,Edit' --allowedTools 'Edit(test_smoke.py)' "$@"\n""")
             wrapper.chmod(0o700)
         base = fleet.clean_head(work)
         task = {"id": "smoke", "kind": "build", "role": "thor", "worktree": str(work),
@@ -54,8 +54,6 @@ def smoke(provider, allow_smoke_edit=False):
             print(provider, "PASS", result["commit"])
         except Exception:
             print(provider, "FAILED. Inspect local CLI permissions and authentication.", file=sys.stderr)
-            for log in root.glob("*.log"):
-                print(log.name, log.read_text(errors="replace")[-650:], file=sys.stderr)
             raise
         finally:
             os.environ["PATH"] = original_path
