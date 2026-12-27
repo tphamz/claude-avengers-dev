@@ -103,3 +103,7 @@ The private report digest is
 The [offline CLI check](CLI-BOUNDARY.md) found no logged-in identity for either
 client in an isolated home. Real delegated development remains unqualified.
 No production deployment or package version bump.
+
+The [inference broker](INFERENCE-BROKER.md) passed one live fixed arithmetic
+repair per provider. The CLI stays in the trusted supervisor. Its endpoint
+routing and arbitrary project workloads remain outside this evidence.

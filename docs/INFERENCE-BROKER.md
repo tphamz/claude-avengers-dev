@@ -71,8 +71,7 @@ Claude's settings files for the check above, but no credential files or Keychain
 - The CLI flags are requests to the CLI, not containment. Tool use is checked only from
   what the CLI reports. An unsupported flag should make the run fail; do not remove flags
   to get a pass.
-- The flags, login replies and output formats were not checked against installed CLIs when
-  this was written. The unit tests use fakes for them.
+- Unit tests use fake CLI replies. The separate live checks below cover two installed versions.
 - Not retrying applies to this tool. Claude's own retries are set to zero by an environment
   variable; Codex may still retry a request internally.
 - Each CLI may add its own context, such as the operating system and working directory, to
@@ -82,3 +81,16 @@ Claude's settings files for the check above, but no credential files or Keychain
 - Settings delivered through device management outside the paths above are not detected.
 - A pass covers this one fixed task on this machine and these versions. It does not
   qualify project work, general prompts or a broader release.
+
+## Live observations on fc34dbc
+
+One authorized subscription invocation per provider passed on macOS. Both workers
+denied the private file and network probes. Each consumer verified the failed
+assertion before repair and the passing assertion afterwards. The SHA-256 values
+below identify the private JSON records. They are local observations, not provider
+attestations or billing evidence.
+
+| Provider | CLI version | Result | Record SHA-256 |
+| --- | --- | --- | --- |
+| claude | 2.1.358 | passed | `5d41f5b9ec41272254ad10b1b9d677578a413a28d4bb1d61d3431347719af691` |
+| codex | 0.180.0-alpha.5.1 | passed | `c8240a4603cd743acf25dc97b7a2abb3c844b6760dc1a83c348bd0ec9563f1e5` |
