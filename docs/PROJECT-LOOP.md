@@ -55,7 +55,7 @@ transfers, limits, tool and provider fingerprints, risks and policy dispositions
 pattern matcher. Read the policy files, and do not grant if one forbids these
 actions. A file marked "not classified" must be read in full.
 
-Preparation and execution stop if an untracked file matches a discovery pattern, including files ignored by Git. Use a clean checkout with the governing rules tracked. Each policy file is limited to 256 KiB.
+Preparation and execution stop if an untracked file matches a discovery pattern, including files ignored by Git but not files inside an ignored nested repository. Use a clean checkout with the governing rules tracked. Each policy file is limited to 256 KiB.
 
 Policy files found automatically are `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` and
 `CLAUDE.local.md` at any depth,
@@ -109,4 +109,7 @@ code is checked. The operator must still review every note and commit.
 - Secret detection is a pattern match. It can miss secrets, and it can freeze a
   project over harmless text such as `token: 5`.
 - Each mission checks out the full project tree. Large repositories need the disk space.
+- With `core.splitIndex` set, Git may still update the modification time of the source's
+  shared index file. Its bytes do not change.
+- Instruction files inside an ignored nested Git repository are not discovered.
 - Homes are never deleted automatically.

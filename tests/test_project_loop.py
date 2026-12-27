@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock, mock_open, patch
+from unittest.mock import Mock, call, mock_open, patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "plugins/codex/skills/avengers-project/scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -433,6 +433,15 @@ class ProjectLoop(unittest.TestCase):
             ac.git(self.root, "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sub")
             refused()
 
+    def test_source_head_moving_during_inspection(self):
+        clean_head = f.clean_head
+
+        def move(root):
+            ac.git(root, "commit", "-q", "--allow-empty", "-m", "Move")
+            return clean_head(root)
+        with patch.object(f, "clean_head", move), self.assertRaisesRegex(f.GateError, "^Changed source$"):
+            ac.inspect(self.root)
+
     def test_changed_clone(self):
         home = self.ready()
         repo = home / "repo.git"
@@ -497,9 +506,19 @@ class ProjectLoop(unittest.TestCase):
     def test_watchdog_ends_a_hung_supervisor(self):
         # A separate process, because the watchdog exits without cleanup.
         code = (f"import sys, time; sys.path.insert(0, {str(SCRIPTS)!r}); import project_loop; "
+                "project_loop.note_provider.stop_active = lambda: print('clients stopped', flush=True); "
                 "project_loop.start_watchdog(0.1); time.sleep(10)")
-        done = subprocess.run([sys.executable, "-I", "-B", "-c", code], timeout=60)
-        self.assertEqual(done.returncode, 124)
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", code], timeout=60, stdout=subprocess.PIPE, text=True)
+        self.assertEqual((done.returncode, done.stdout), (124, "clients stopped\n"))
+
+    def test_run_and_resume_commands_use_the_watchdog(self):
+        home = self.prepare()
+        for action in ("run", "resume"):
+            with self.subTest(action=action), patch.object(ac, "manage") as manage, \
+                    patch.object(sys, "argv", ["project_loop.py", action, home.name]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                ac.main()
+                self.assertEqual(manage.call_args_list, [call(home, action, watchdog=True)])
 
     def test_ctrl_c_requests_a_pause(self):
         home = self.ready()
