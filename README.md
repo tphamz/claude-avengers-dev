@@ -23,7 +23,7 @@ flowchart TD
     O["Owner: request, scope and constraints"] --> K{"Assignment type?"}
     K -->|Feature or bug| M["Engineering planning"]
     K -->|Whole project| P["avengers-project: assess and plan objectives"]
-    P -->|Select a proposed objective| M
+    P -->|Select an eligible objective| M
     M --> W{"Choose a supported workflow"}
     W -->|Native Claude route| N["Native build, SDD or BMAD relay"]
     W -->|Explicit work packages| G["Planner: dependencies and checks"]
@@ -98,7 +98,7 @@ Each writer has a separate precreated worktree. Fleet schedules declared depende
 
 ### Project workflow
 
-For a larger project, such as a document-processing application, an owner may have a roadmap for the API, user interface, background jobs and deployment. The project factory assesses selected instructions and proposes objectives and dry Fleet plans. It does not execute them or certify prior work. In this release it never releases a dependent objective, even after its prerequisite is accepted; the owner revises the request and reassesses.
+For a larger project, such as a document-processing application, an owner may have a roadmap for the API, user interface, background jobs and deployment. The project factory assesses selected instructions, checks the objectives the owner supplies and compiles dry Fleet plans for the eligible ones. It does not execute them or certify prior work. In this release it never releases a dependent objective, even after its prerequisite is accepted; the owner revises the request and reassesses.
 
 ```mermaid
 flowchart TD
