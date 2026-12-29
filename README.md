@@ -98,7 +98,7 @@ Each writer has a separate precreated worktree. Fleet schedules declared depende
 
 ### Project workflow
 
-For a larger project, such as a document-processing application, an owner may have a roadmap for the API, user interface, background jobs and deployment. The project factory assesses selected instructions, checks the objectives the owner supplies and compiles dry Fleet plans for the eligible ones. It does not execute them or certify prior work. In this release it never releases a dependent objective, even after its prerequisite is accepted; the owner revises the request and reassesses.
+For a larger project, such as a document-processing application, an owner may have a roadmap for the API, user interface, background jobs and deployment. The project factory assesses selected instructions, checks supplied objectives, which the agent may draft for the owner, and compiles dry Fleet plans for the eligible ones. It does not execute them or certify prior work. In this release it never releases a dependent objective, even after its prerequisite is accepted; the owner revises the request and reassesses.
 
 ```mermaid
 flowchart TD
