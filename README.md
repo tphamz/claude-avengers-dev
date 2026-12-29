@@ -40,7 +40,7 @@ flowchart TD
     C -.-> M
 ```
 
-The native and Fleet routes remain separate today. The orchestrator chooses the route; there is no automatic selector across SDD, BMAD and Fleet, and approved native SDD/BMAD artifacts do not automatically become Fleet graphs. The [provider independence roadmap](docs/PROVIDER-INDEPENDENCE.md) tracks this integration and broader provider parity.
+The native and Fleet routes remain separate today. The orchestrator chooses the route; there is no automatic selector across SDD, BMAD and Fleet, and approved native SDD/BMAD artifacts do not automatically become Fleet graphs. The [provider independence roadmap](docs/PROVIDER-INDEPENDENCE.md) plans to send approved SDD tasks to Fleet, but not BMAD stories, and tracks broader provider parity.
 
 ### Engineering disciplines
 
@@ -55,7 +55,7 @@ The native and Fleet routes remain separate today. The orchestrator chooses the 
 
 These are complementary disciplines, not competing workflow choices. Harness engineering spans the lifecycle rather than being a separate phase. Graph engineering describes the work and its dependencies; Fleet executes that graph. Loop engineering provides the feedback and correction process within the work. Context and specifications inform each of them.
 
-In the company analogy, agents are the employees, equipment is their specialized knowledge, `avengers-project` is the project planning office, and Fleet is the automated operations manager. Tony Stark in Codex proposes plans; IronMan in Claude Code coordinates native work. BlackWidow investigates, Vision conducts native specification workflows, Hulk assesses readiness, Thor implements, and Captain independently reviews. See [the squad](#the-avengers-squad) for their native roles. Fleet's role prompts do not yet load all native agent and equipment definitions.
+In the company analogy, agents are the employees, equipment is their specialized knowledge, `avengers-project` is the project planning office, and Fleet is the automated operations manager. Tony Stark in Codex proposes plans; IronMan in Claude Code coordinates native work. BlackWidow investigates, Vision conducts native specification workflows, Hulk assesses readiness, Thor implements, and Captain independently reviews. See [the squad](#the-avengers-squad) for their native roles. Fleet does not load the native agent or equipment definitions: its role prompts are brief, and equipment is passed by name only, without checking that it exists.
 
 ### Choose a workflow
 
@@ -67,9 +67,9 @@ In the company analogy, agents are the employees, equipment is their specialized
 | Larger project with multiple objectives | `avengers-project` | Private profile and eligible dry plans, not executable authorization |
 | Explicit sequential or parallel work packages | `/avengers-dev:avengers-fleet` in Claude Code; `avengers-mission` in Codex | Operator-approved graph, separate writer worktrees, bounded reviews and checks |
 | One candidate with a manual cross-provider handoff | `avengers-mission` | Claude implementation and fresh Codex review in the single-mission harness |
-| Bounded research-note backlog | `avengers-project` Project Loop | Separate terminal grant, serial private notes, both providers required |
+| Bounded research-note backlog | `avengers-project` Project Loop | Separate terminal grant, serial private notes, both providers required; live runs need macOS |
 
-The native SDD/BMAD relays and native MD workstation are Claude-only today. Fleet supports Claude-only, Codex-only and hybrid routing by design; full live qualification remains pending. See [provider support](docs/PROVIDER-INDEPENDENCE.md) before choosing a route.
+The native SDD/BMAD relays and native MD workstation are Claude-only today. Fleet supports Claude-only, Codex-only and hybrid routing by design; no complete Fleet graph run with live clients has been recorded yet. See [provider support](docs/PROVIDER-INDEPENDENCE.md) before choosing a route.
 
 ### Feature workflow
 
@@ -94,11 +94,11 @@ flowchart TD
     IC -->|Pass| O["Owner: inspect evidence and accept"]
 ```
 
-Each writer has a separate precreated worktree. Fleet schedules declared dependencies, agent slots and resource capacities; it does not discover missing dependencies or prevent every undeclared resource use. Reviews are bound to the candidate commit. Eligible local findings can trigger a new build and review within the approved attempt budget: at most three build attempts, including the first, plus up to two more for reviews whose findings are all warnings when the approved graph sets `warning_retries`. Test-failure repair is opt-in; ineligible failures, exhausted attempts and integration conflicts escalate instead of looping indefinitely. The detailed [repair and recovery rules](#review-repair-and-recovery) apply. Acceptance does not push or merge into the main branch.
+Each writer has a separate precreated worktree. Fleet schedules declared dependencies, agent slots and resource capacities; it does not discover missing dependencies or prevent every undeclared resource use. Reviews are bound to the candidate commit. Eligible local findings can trigger a new build and review within the approved attempt budget: at most three build attempts, including the first, plus up to two more for reviews whose findings are all warnings when the approved graph sets `warning_retries`. Test-failure repair is opt-in; ineligible failures, exhausted attempts and integration conflicts escalate instead of looping indefinitely. The detailed [repair and recovery rules](#review-repair-and-recovery) apply. Acceptance does not push or merge into the main branch. Fleet records approval and acceptance but cannot verify who entered them.
 
 ### Project workflow
 
-For a larger project, such as a document-processing application, an owner may have a roadmap for the API, user interface, background jobs and deployment. The project factory assesses selected instructions and proposes objectives and dry Fleet plans. It does not execute them, certify prior work or release dependencies just because a plan exists.
+For a larger project, such as a document-processing application, an owner may have a roadmap for the API, user interface, background jobs and deployment. The project factory assesses selected instructions and proposes objectives and dry Fleet plans. It does not execute them or certify prior work. In this release it never releases a dependent objective, even after its prerequisite is accepted; the owner revises the request and reassesses.
 
 ```mermaid
 flowchart TD
@@ -109,13 +109,13 @@ flowchart TD
     G --> F["Fleet: execute and verify the mission"]
     F --> O["Owner: inspect and accept"]
     O --> R["Reassess project context and remaining objectives"]
-    R -->|More work, separately authorized| M
+    R -->|More work: revise the request| P
     R -->|No remaining objectives| E["Review project deliverables"]
 ```
 
 This is a **manual software-development workflow** available to an operator. Supervision preferences change routine planning pauses only. Each execution still requires the applicable approval and verification gates; the factory does not automatically promote completed work or manage the whole project.
 
-There is also an experimental [Project Loop](#project-loop) for one separately granted backlog of one to eight **engineering research notes**. It creates one Fleet mission after the previous note verifies, checks the grant and previous evidence, and freezes on failure or uncertainty. It requires Codex for writing and Claude for review, writes only private text candidates, never executes generated code, and never accepts or publishes results. Automatically supervising a full software project through Fleet is a future capability requiring its own authorization and qualification.
+There is also an experimental [Project Loop](#project-loop) for one separately granted backlog of one to eight **engineering research notes**. It creates one Fleet mission after the previous note verifies, checks the grant and previous evidence, and freezes on failure or uncertainty. It requires Codex for writing and Claude for review, and live runs need macOS. It writes only private text candidates, never executes generated code, and never accepts or publishes results. Automatically supervising a full software project through Fleet is not implemented and would need its own decision, authorization and qualification.
 
 ### Provider architecture
 
