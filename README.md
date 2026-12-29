@@ -2,13 +2,124 @@
 
 [![tests](https://github.com/tphamz/claude-avengers-dev/actions/workflows/tests.yml/badge.svg)](https://github.com/tphamz/claude-avengers-dev/actions/workflows/tests.yml)
 
-Avengers Dev coordinates planning, implementation and independent review. Use Claude Code for the native workflows, Codex for portable mission skills, or both for a hybrid Fleet graph.
+Avengers Dev is an AI software engineering harness: a collection of specialized agents, planning workflows, execution tools and verification controls for developing software with Claude Code and Codex.
 
-[Architecture](#architecture) · [Install](#installation) · [Native workflows](#native-workflows) · [Project planning](#project-planning) · [Single mission](#single-mission) · [Fleet](#fleet-execution) · [Project loop](#project-loop) · [Skills](#skills)
+Think of it as an engineering organization. The owner sets the objectives and constraints, engineering managers plan the work, specialized agents build and review it, and the harness supplies the tools and controls. Fleet is an optional execution engine that schedules approved work packages and records evidence of their results.
+
+**Start small.** Use a native workflow for a straightforward change, structured specifications when requirements need clarification, or Fleet when explicit dependencies, parallel worktrees and commit-bound verification are useful. A project profile helps organize a larger roadmap; it is not permission to execute it.
+
+[How it works](#architecture) · [Choose a workflow](#choose-a-workflow) · [Feature example](#feature-workflow) · [Project example](#project-workflow) · [Providers](#provider-architecture) · [Install](#installation) · [Squad](#the-avengers-squad) · [Skills](#skills)
+
+Details: [Native workflows](#native-workflows) · [Project planning](#project-planning) · [Single mission](#single-mission) · [Fleet](#fleet-execution) · [Project loop](#project-loop)
 
 ## Architecture
 
-The plugin supplies reusable tools. Each project owns its instructions, backlog, budget and decisions about who can authorize work. Expand the diagrams below to follow a feature step by step.
+### How the engineering lifecycle works
+
+The diagram below shows the conceptual lifecycle, not a single command or an automatically connected pipeline. The owner or orchestrator chooses the applicable route; not every assignment requires specifications, a project profile or Fleet.
+
+```mermaid
+flowchart TD
+    O["Owner: request, scope and constraints"] --> K{"Assignment type?"}
+    K -->|Feature or bug| M["Engineering planning"]
+    K -->|Whole project| P["avengers-project: assess and plan objectives"]
+    P -->|Select a proposed objective| M
+    M --> W{"Choose a supported workflow"}
+    W -->|Native Claude route| N["Native build, SDD or BMAD relay"]
+    W -->|Explicit work packages| G["Planner: dependencies and checks"]
+    G --> A["Owner approves Fleet graph"]
+    A --> F["Fleet: schedule, build, review and check"]
+    N --> V["Native quality gates and artifacts"]
+    F --> E["Commit-bound evidence and integration if needed"]
+    V --> R["Inspect results and apply workflow-specific acceptance"]
+    E --> R
+    H["Harness: tools, permissions, policies and state"] -.-> M
+    H -.-> N
+    H -.-> F
+    C["Context: selected project instructions and knowledge"] -.-> P
+    C -.-> M
+```
+
+The native and Fleet routes remain separate today. The orchestrator chooses the route; there is no automatic selector across SDD, BMAD and Fleet, and approved native SDD/BMAD artifacts do not automatically become Fleet graphs. The [provider independence roadmap](docs/PROVIDER-INDEPENDENCE.md) tracks this integration and broader provider parity.
+
+### Engineering disciplines
+
+| Discipline | Question it answers | Avengers Dev implementation |
+|---|---|---|
+| Context engineering | What does the agent need to know? | Project instructions, selected source inventory, knowledge base and native MD workstation |
+| Spec-driven development (SDD) | What must be built, and how do we know it is correct? | Vision conducts the native OpenSpec or BMAD relay |
+| Graph engineering | Which work depends on which, and what can run concurrently? | Explicit work packages, graph compiler and Fleet scheduler |
+| Loop engineering | How do we evaluate and correct a candidate? | Thor–Captain review cycles and Fleet's bounded repair logic |
+| Harness engineering | What tools, state, constraints and checks govern execution? | Plugin instructions, tools, hooks, Fleet gates, worktrees, resource scheduling and evidence |
+| Project orchestration | Which objective should be planned next? | Project Agent Factory; experimental Project Loop for authorized engineering notes |
+
+These are complementary disciplines, not competing workflow choices. Harness engineering spans the lifecycle rather than being a separate phase. Graph engineering describes the work and its dependencies; Fleet executes that graph. Loop engineering provides the feedback and correction process within the work. Context and specifications inform each of them.
+
+In the company analogy, agents are the employees, equipment is their specialized knowledge, `avengers-project` is the project planning office, and Fleet is the automated operations manager. Tony Stark in Codex proposes plans; IronMan in Claude Code coordinates native work. BlackWidow investigates, Vision conducts native specification workflows, Hulk assesses readiness, Thor implements, and Captain independently reviews. See [the squad](#the-avengers-squad) for their native roles. Fleet's role prompts do not yet load all native agent and equipment definitions.
+
+### Choose a workflow
+
+| Assignment | Start with | What to expect |
+|---|---|---|
+| Small bug or localized change | Native Avengers workflow in Claude Code | Direct engineering planning, implementation and review; no project profile or Fleet required |
+| Focused change needing a specification | `/avengers-dev:sdd` | Native quick or standard OpenSpec relay, or the full BMAD track |
+| Broad product and architecture planning | `/avengers-dev:bmad` | Product requirements, architecture, stories and native implementation workflow |
+| Larger project with multiple objectives | `avengers-project` | Private profile and eligible dry plans, not executable authorization |
+| Explicit sequential or parallel work packages | `/avengers-dev:avengers-fleet` in Claude Code; `avengers-mission` in Codex | Operator-approved graph, separate writer worktrees, bounded reviews and checks |
+| One candidate with a manual cross-provider handoff | `avengers-mission` | Claude implementation and fresh Codex review in the single-mission harness |
+| Bounded research-note backlog | `avengers-project` Project Loop | Separate terminal grant, serial private notes, both providers required |
+
+The native SDD/BMAD relays and native MD workstation are Claude-only today. Fleet supports Claude-only, Codex-only and hybrid routing by design; full live qualification remains pending. See [provider support](docs/PROVIDER-INDEPENDENCE.md) before choosing a route.
+
+### Feature workflow
+
+Example: implement login with a frontend, backend and an agreed API contract. If the contract is already fixed and the work packages are independent, the owner can approve a Fleet graph for concurrent execution. If a package needs another package's verified result, the planner must declare that dependency. This example is the Fleet route, not an automatic SDD-to-Fleet handoff.
+
+```mermaid
+flowchart TD
+    A["Feature request and agreed API contract"] --> P["Tony: propose work packages and checks"]
+    P --> G["Owner: approve normalized graph"]
+    G --> S["Fleet scheduler"]
+    S --> B["Thor: frontend commit"]
+    S --> C["Thor: backend commit"]
+    B --> BR["Captain: review frontend"]
+    C --> CR["Captain: review backend"]
+    BR -->|Pass| BC["Frontend checks"]
+    CR -->|Pass| CC["Backend checks"]
+    BR -->|Eligible repair| B
+    CR -->|Eligible repair| C
+    BC -->|Pass| I["Integrate verified commits"]
+    CC -->|Pass| I
+    I --> IC["Independent review and integration checks"]
+    IC -->|Pass| O["Owner: inspect evidence and accept"]
+```
+
+Each writer has a separate precreated worktree. Fleet schedules declared dependencies, agent slots and resource capacities; it does not discover missing dependencies or prevent every undeclared resource use. Reviews are bound to the candidate commit. Eligible local findings can trigger a new build and review within the approved attempt budget: at most three build attempts, including the first, plus up to two more for reviews whose findings are all warnings when the approved graph sets `warning_retries`. Test-failure repair is opt-in; ineligible failures, exhausted attempts and integration conflicts escalate instead of looping indefinitely. The detailed [repair and recovery rules](#review-repair-and-recovery) apply. Acceptance does not push or merge into the main branch.
+
+### Project workflow
+
+For a larger project, such as a document-processing application, an owner may have a roadmap for the API, user interface, background jobs and deployment. The project factory assesses selected instructions and proposes objectives and dry Fleet plans. It does not execute them, certify prior work or release dependencies just because a plan exists.
+
+```mermaid
+flowchart TD
+    A["Owner: project vision, roadmap and policies"] --> P["avengers-project: assess selected sources"]
+    P --> D["Private profile, inventory and dry plans"]
+    D --> M["Select an objective and resolve any planning checkpoint"]
+    M --> G["Prepare and separately approve its Fleet graph"]
+    G --> F["Fleet: execute and verify the mission"]
+    F --> O["Owner: inspect and accept"]
+    O --> R["Reassess project context and remaining objectives"]
+    R -->|More work, separately authorized| M
+    R -->|No remaining objectives| E["Review project deliverables"]
+```
+
+This is a **manual software-development workflow** available to an operator. Supervision preferences change routine planning pauses only. Each execution still requires the applicable approval and verification gates; the factory does not automatically promote completed work or manage the whole project.
+
+There is also an experimental [Project Loop](#project-loop) for one separately granted backlog of one to eight **engineering research notes**. It creates one Fleet mission after the previous note verifies, checks the grant and previous evidence, and freezes on failure or uncertainty. It requires Codex for writing and Claude for review, writes only private text candidates, never executes generated code, and never accepts or publishes results. Automatically supervising a full software project through Fleet is a future capability requiring its own authorization and qualification.
+
+### Provider architecture
+
+The plugin supplies reusable tools. Each project owns its instructions, backlog, budget and decisions about who can authorize work. The diagrams below describe the currently available entry points and detailed workflows.
 
 ```mermaid
 flowchart TB
